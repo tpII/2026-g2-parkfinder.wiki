@@ -69,7 +69,7 @@ Un tótem de consulta por patente orientado al conductor. Un panel de estado gen
 ### Avances
 Se comenzó la redacción del plan de proyecto, especificando la problemática y los objetivos, e identificando las distintas partes de hardware y software. Asimismo, se prepararon las consultas a plantear al docente en la clase 3/9/26.
 
-## 03/09/2026
+## 03/09/2026  
 
 ### Reunión con el docente y definiciones de arquitectura  
 
@@ -78,31 +78,31 @@ En esta instancia se confirmaron con el docente varias decisiones que estaban pe
 ### Consultas resueltas con el docente  
 
 **¿Se implementa MQTT aunque el sistema sea acotado (sin ESP32)?**  
-Sí. Se confirma que la arquitectura de mensajería MQTT se implementa como parte del proyecto. El sistema se estructura sobre el patrón de publicación/suscripción, con un broker Mosquitto local.
+Sí. Se confirma que la arquitectura de mensajería MQTT se implementa como parte del proyecto. El sistema se estructura sobre el patrón de publicación/suscripción, con un broker Mosquitto local.  
 
-**¿Se dispondrá de un ESP32?**
-Sí, se prevé contar con un ESP32. El microcontrolador se encargará de la lectura de los sensores HC-SR04 y del control de los LED, publicando el estado de cada plaza hacia la Raspberry Pi por MQTT. Esto libera a la unidad central de las tareas de temporización fina del sensado.
+**¿Se dispondrá de un ESP32?**  
+Sí, se prevé contar con un ESP32. El microcontrolador se encargará de la lectura de los sensores HC-SR04 y del control de los LED, publicando el estado de cada plaza hacia la Raspberry Pi por MQTT. Esto libera a la unidad central de las tareas de temporización fina del sensado.  
 
-**¿Cómo se alimenta el sistema?**
-La cátedra proveerá una fuente de PC adaptada para su uso en el prototipo. Se mantiene el criterio de alimentación mediante un circuito independiente, sin tomar energía desde las placas de desarrollo.
+**¿Cómo se alimenta el sistema?**  
+La cátedra proveerá una fuente de PC adaptada para su uso en el prototipo. Se mantiene el criterio de alimentación mediante un circuito independiente, sin tomar energía desde las placas de desarrollo.  
 
-**Sobre la latencia como objetivo de diseño.**
-Se distingue entre la latencia tolerable en un escenario real y la deseable para la demostración. En un uso real, la latencia admisible es amplia, ya que el conductor consulta la interfaz varios minutos después de estacionar. Sin embargo, para la demostración esa demora resultaría excesiva. Por lo tanto, se adopta como objetivo de diseño una latencia suficientemente baja para una demostración fluida, cuyo valor concreto se fijará y validará empíricamente sobre la maqueta.
+**Sobre la latencia como objetivo de diseño.**  
+Se distingue entre la latencia tolerable en un escenario real y la deseable para la demostración. En un uso real, la latencia admisible es amplia, ya que el conductor consulta la interfaz varios minutos después de estacionar. Sin embargo, para la demostración esa demora resultaría excesiva. Por lo tanto, se adopta como objetivo de diseño una latencia suficientemente baja para una demostración fluida, cuyo valor concreto se fijará y validará empíricamente sobre la maqueta.  
 
-**Sobre el motor de OCR.**
-Se ratifica iniciar el desarrollo con Tesseract, por su bajo requerimiento computacional y su buen desempeño sobre texto legible en entorno controlado. La evaluación empírica comparativa con EasyOCR y PaddleOCR, junto con el ajuste del preprocesamiento, se traslada a la segunda instancia de avance (noviembre) como mejora, sin bloquear el camino crítico.
+**Sobre el motor de OCR.**  
+Se ratifica iniciar el desarrollo con Tesseract, por su bajo requerimiento computacional y su buen desempeño sobre texto legible en entorno controlado. La evaluación empírica comparativa con EasyOCR y PaddleOCR, junto con el ajuste del preprocesamiento, se traslada a la segunda instancia de avance (noviembre) como mejora, sin bloquear el camino crítico.  
 
-**Sobre el pipeline de reconocimiento.**
-Se confirma el enfoque de dos etapas: recorte de la región fija de cada plaza, cuya posición es conocida por tratarse de cámara y plazas fijas, seguido del OCR sobre ese recorte. La captura se dispara por el evento de ocupación del sensor, evitando el procesamiento de video continuo. Este enfoque elimina el problema de asociación ante entradas simultáneas y reduce el costo computacional.
+**Sobre el pipeline de reconocimiento.**  
+Se confirma el enfoque de dos etapas: recorte de la región fija de cada plaza, cuya posición es conocida por tratarse de cámara y plazas fijas, seguido del OCR sobre ese recorte. La captura se dispara por el evento de ocupación del sensor, evitando el procesamiento de video continuo. Este enfoque elimina el problema de asociación ante entradas simultáneas y reduce el costo computacional.  
 
-**Sobre el riesgo de capacidad de la Raspberry Pi.**
+**Sobre el riesgo de capacidad de la Raspberry Pi.**  
 El docente advierte que la Raspberry Pi 3 podría no tener capacidad suficiente para ejecutar la totalidad de los procesos previstos. Se define un plan de contingencia escalonado, de menor a mayor esfuerzo:  
-(1) Optimización del procesamiento de imagen (recorte menor, escala de grises, binarización, menor resolución).
-(2) Sustitución del motor de OCR por una alternativa más eficiente.
-(3) Empleo de modelos en formato optimizado para inferencia (ONNX).
-(4) Delegación del procesamiento de OCR a un nodo externo. 
-Este último punto es viable precisamente por la arquitectura MQTT adoptada: el desacople entre quien solicita el procesamiento y quien lo ejecuta permite trasladar el OCR a otra máquina sin reescribir el sistema.  
+(1) Optimización del procesamiento de imagen (recorte menor, escala de grises, binarización, menor resolución).  
+(2) Sustitución del motor de OCR por una alternativa más eficiente.  
+(3) Empleo de modelos en formato optimizado para inferencia (ONNX).  
+(4) Delegación del procesamiento de OCR a un nodo externo.  
+Este último punto es viable precisamente por la arquitectura MQTT adoptada: el desacople entre quien solicita el procesamiento y quien lo ejecuta permite trasladar el OCR a otra máquina sin reescribir el sistema.   
 
-### Avances
+### Avances  
 
-Se aplicaron al Plan de Proyecto las definiciones anteriores: reformulación del tratamiento de la latencia (eliminando la noción de tiempo real), confirmación de la arquitectura con ESP32 y MQTT, incorporación del plan de contingencia por capacidad de la plataforma, y redacción de la sección de avances cronológicos organizada por camino crítico. Se elaboró asimismo el diagrama de bloques del sistema.
+Se aplicaron al Plan de Proyecto las definiciones anteriores: reformulación del tratamiento de la latencia (eliminando la noción de tiempo real), confirmación de la arquitectura con ESP32 y MQTT, incorporación del plan de contingencia por capacidad de la plataforma, y redacción de la sección de avances cronológicos organizada por camino crítico. Se elaboró asimismo el diagrama de bloques del sistema.  
