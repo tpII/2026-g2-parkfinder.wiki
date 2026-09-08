@@ -32,7 +32,7 @@ La plantilla de plan de proyecto aconseja que la alimentación se realice sin in
 - Broker MQTT (Mosquitto)
 
 
-## 08/09/2026
+## 03/09/2026
 
 ### Preguntas
 
@@ -69,7 +69,7 @@ Un tótem de consulta por patente orientado al conductor. Un panel de estado gen
 ### Avances
 Se comenzó la redacción del plan de proyecto, especificando la problemática y los objetivos, e identificando las distintas partes de hardware y software. Asimismo, se prepararon las consultas a plantear al docente en la clase 3/9/26.
 
-## 03/09/2026  
+## 08/09/2026  
 
 ### Reunión con el docente y definiciones de arquitectura  
 
@@ -97,12 +97,18 @@ Se confirma el enfoque de dos etapas: recorte de la región fija de cada plaza, 
 
 **Sobre el riesgo de capacidad de la Raspberry Pi.**  
 El docente advierte que la Raspberry Pi 3 podría no tener capacidad suficiente para ejecutar la totalidad de los procesos previstos. Se define un plan de contingencia escalonado, de menor a mayor esfuerzo:  
-(1) Optimización del procesamiento de imagen (recorte menor, escala de grises, binarización, menor resolución).  
-(2) Sustitución del motor de OCR por una alternativa más eficiente.  
-(3) Empleo de modelos en formato optimizado para inferencia (ONNX).  
-(4) Delegación del procesamiento de OCR a un nodo externo.  
+1. Optimización del procesamiento de imagen (recorte menor, escala de grises, binarización, menor resolución).  
+2.  Sustitución del motor de OCR por una alternativa más eficiente.  
+3. Empleo de modelos en formato optimizado para inferencia (ONNX).  
+4. Delegación del procesamiento de OCR a un nodo externo.  
 Este último punto es viable precisamente por la arquitectura MQTT adoptada: el desacople entre quien solicita el procesamiento y quien lo ejecuta permite trasladar el OCR a otra máquina sin reescribir el sistema.   
 
 ### Avances  
 
-Se aplicaron al Plan de Proyecto las definiciones anteriores: reformulación del tratamiento de la latencia (eliminando la noción de tiempo real), confirmación de la arquitectura con ESP32 y MQTT, incorporación del plan de contingencia por capacidad de la plataforma, y redacción de la sección de avances cronológicos organizada por camino crítico. Se elaboró asimismo el diagrama de bloques del sistema.  
+Se aplicaron al Plan de Proyecto las definiciones anteriores: reformulación del tratamiento de la latencia (eliminando la noción de tiempo real), confirmación de la arquitectura con ESP32 y MQTT, incorporación del plan de contingencia por capacidad de la Raspberry, y redacción de la sección de avances cronológicos organizada por camino crítico. Se elaboró asimismo el diagrama de bloques del sistema.  
+<p align="center">
+  <img width="500" alt="Esquematico" src="https://github.com/user-attachments/assets/0a3a7dc2-5067-432f-b172-2d795ec7f110" />
+</p>
+
+
+
