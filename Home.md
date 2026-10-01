@@ -210,3 +210,173 @@ No hay un motor mejor en términos absolutos. PaddleOCR es el más preciso en co
  
 - El paso más urgente es medir tiempo y memoria de los tres motores en la Raspberry Pi 3, ya que de ese dato depende la elección final.
 - El entrenamiento del Motor con la fuente especifica (fine-tuning) queda a la espera, hasta ver los resultados con las imagenes sacadas con la camara del proyecto.
+
+## 01/10/2026
+
+### Puesta en marcha de la Raspberry Pi 3 B+ y migración del módulo OCR
+
+### Hardware recibido y estado inicial
+
+Se recibió: 
+- Raspberry Pi 3 Model B+ 
+- Pendrive USB de 32 GB como almacenamiento.
+- 2 Sensores HC-SR04
+- Camara web USB 
+
+Se inspeccionó el pendrive desde la PC en modo solo lectura. Contenía una instalación previa de Raspberry Pi OS Bookworm de 64 bits con escritorio, ya utilizada y actualizada, pero sin las credenciales de acceso. Con autorización para formatearlo, se decidió instalar un sistema limpio.
+
+### Elección del sistema operativo
+
+Se eligió **Raspberry Pi OS (Legacy) Lite de 64 bits**, basado en Debian 12 Bookworm, con Python 3.11:
+
+- **Lite (sin escritorio):** con 1 GB de RAM, el entorno gráfico ocupa memoria que necesitan los motores OCR. Sin escritorio, el sistema arranca usando unos 140 MB y deja cerca de 760 MB disponibles.
+- **64 bits:** PyTorch (necesario para EasyOCR) y PaddlePaddle solo se distribuyen compilados para ARM de 64 bits, por lo que era condición para comparar los tres motores.
+- **Bookworm / Python 3.11** en lugar de la versión más nueva (Trixie, Python 3.13): la 3.11 es la que tiene más paquetes ya compilados para ARM, lo que evita compilar librerías pesadas en la propia Pi.
+
+La imagen se grabó con Raspberry Pi Imager, preconfigurando el nombre del equipo (`parkfinder`), el usuario, la red WiFi, el país (AR), la zona horaria y el acceso remoto por SSH. Para SSH se usó **autenticación por clave pública** en lugar de contraseña: se generó un par de claves en la PC y se cargó la clave pública en la imagen, lo que permite conectarse y ejecutar comandos remotos sin escribir contraseñas.
+
+### Configuración del sistema base
+
+Se actualizó el sistema y se instalaron Tesseract (versión 5.3.0 de los repositorios de Debian), git, tmux (permite que las tareas largas sigan corriendo aunque se corte la conexión SSH) y el soporte de entornos virtuales de Python. El área de intercambio (*swap*), espacio del disco que el sistema usa como memoria cuando la RAM no alcanza, se amplió de 512 MB a 2 GB para que la instalación y carga de los motores pesados no agote la memoria.
+
+El código se copia desde la PC con un empaquetado por SSH que respeta los archivos ignorados por git, de modo que en la Pi queda la misma estructura del repositorio con su propio entorno virtual. Solo se instala el núcleo (`ocr/requirements.txt`: OpenCV, numpy y pytesseract); los motores pesados se instalaron de a uno para medirlos.
+
+Como prueba inicial se ejecutó en la Pi el mismo banco de 144 imágenes usado en la PC, con el mismo código. Funcionó sin cambios y dio **97/144 (67.4%)**, contra 101/144 en la PC.
+
+### Comparación de motores en la Raspberry Pi
+
+Se repitió la comparación de motores sobre el mismo banco, ahora en el hardware final, midiendo además el tiempo de carga del motor y el pico de memoria. Para poder medir un motor sin tener instalados los otros, se modificó el script de comparación para cargar solo el motor pedido.
+
+| motor | aciertos PC | aciertos Pi | tiempo/imagen PC | tiempo/imagen Pi | carga | pico RAM | disco |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| **Tesseract** | 101 (70.1%) | **97 (67.4%)** | 0.457 s | **1.91 s** | 0.1 s | **110 MB** | ~30 MB |
+| EasyOCR | 98 (68.1%) | 97 (67.4%) | 1.099 s | 17.18 s (mediana 7.79 s) | 56 s | 774 MB | ~1 GB |
+| PaddleOCR | 107 (74.3%) | — | 3.102 s | no ejecuta | 22–64 s | — | ~0.7 GB |
+
+#### Tesseract
+
+Tarda 1.91 s por imagen, unas 4.2 veces más que en la PC, con un pico de 110 MB y carga instantánea. Corrió sin sobrecalentamiento.
+
+#### EasyOCR
+
+Al instalarlo, el gestor de paquetes descargaba la versión de PyTorch preparada para placas de video NVIDIA (varios GB de librerías CUDA inútiles en la Pi). Se instaló primero la versión de PyTorch solo para CPU y después EasyOCR.
+
+Iguala a Tesseract en precisión (97/144), pero tarda 17.2 s de promedio por imagen, con picos de hasta 106 s, y usa 774 MB de los 906 MB disponibles, por lo que el sistema tuvo que recurrir al swap. La corrida completa llevó 43 minutos (2.6 en la PC). Durante la prueba la Pi llegó a 65.5 °C y redujo su frecuencia de 1.4 a 1.2 GHz. Aun tomando la mediana (7.8 s), que descarta los picos causados por la temperatura, es unas 4.7 veces más lento que Tesseract sin ganar precisión.
+
+#### PaddleOCR
+
+La última versión de PaddleOCR disponible para ARM con Python 3.11 es la 3.2.2 (en la PC se usa la 3.3.1). Se realizaron cinco intentos:
+
+| intento | modelos | resultado |
+|---|---|---|
+| instalación directa | — | error al importar OpenCV: PaddleX instala la versión con interfaz gráfica, que requiere librerías de pantalla ausentes en un sistema sin escritorio |
+| OpenCV sin interfaz gráfica | — | PaddleX exige el paquete con interfaz gráfica por nombre y 12 dependencias más |
+| librería gráfica del sistema + dependencias completas | PP-OCRv6_medium_det + PP-OCRv6_medium_rec (los mismos que en la PC) | carga en 64 s; **falla de segmentación** al leer la primera imagen |
+| diagnóstico con una sola imagen | PP-OCRv6_medium | **falla de segmentación** |
+| diagnóstico con modelos livianos | PP-OCRv5_mobile_det + PP-OCRv5_mobile_rec | carga en 43 s; **falla de segmentación** |
+
+La falla de segmentación es un error interno del motor (código C++), no de memoria: al momento del fallo había unos 770 MB libres. Que falle igual con modelos medianos y livianos indica que el problema podria ser de la versión de Paddle para este procesador. No se probaron versiones anteriores, porque aun funcionando, en la PC ya era el más lento (6.8 veces más que Tesseract).
+
+#### Decisión
+
+Se eligió **Tesseract** como motor del sistema: iguala a EasyOCR en precisión, es varias veces más rápido, usa siete veces menos memoria y carga al instante, mientras que PaddleOCR no ejecuta en la Pi. También se descartó el esquema híbrido (un segundo motor cuando Tesseract falla), porque costaría segundos por patente y unos 800 MB de RAM en una Pi que además tiene que correr el broker MQTT, la base de datos y el servidor web.
+
+Luego de esto, se desinstalaron EasyOCR y PaddleOCR y se recreó el entorno solo con el núcleo (de 2 GB a 205 MB).
+
+### Diferencia de precisión entre PC y Raspberry Pi
+
+Con el mismo código y las mismas imágenes, la Pi acierta 4 patentes menos que la PC. Las diferencias son confusiones entre letras parecidas (W↔N, Q↔O, U↔L). Se comprobó que el modelo de lenguaje de Tesseract (`eng.traineddata`) es **el mismo archivo byte a byte** en ambos equipos, por lo que la diferencia no está en el modelo y podria esta en la version instalada:
+
+| | PC | Raspberry Pi |
+|---|---|---|
+| versión de Tesseract | 5.4.0 | 5.3.0 |
+| instrucciones de cálculo | AVX2 (Intel) | NEON (ARM) |
+| paralelismo (OpenMP) | no | sí |
+
+La red neuronal de Tesseract hace sus cálculos con instrucciones distintas en cada procesador, lo que produce diferencias numéricas mínimas que alcanzan para cambiar el resultado en letras ambiguas. Se evaluó compilar Tesseract 5.4 en la Pi, pero se decidió mantener la versión 5.3.0 de los repositorios de Debian por su mantenimiento y actualizaciones de seguridad (Por el momento). Como referencia de precisión del proyecto se toma la de la Pi.
+
+### Optimización: una sola llamada a Tesseract
+
+El motor llamaba dos veces a Tesseract por imagen: una para obtener el texto y otra para la confianza. Como la segunda función ya devuelve ambos datos, se unificó en una sola llamada y se verificó que el texto leído fuera idéntico en las 144 imágenes, tanto en la PC como en la Pi.
+
+| | 2 llamadas | 1 llamada | 1 llamada, 1 hilo |
+|---|:---:|:---:|:---:|
+| tiempo/imagen PC | 0.437 s | 0.216 s | — |
+| tiempo/imagen Pi | 1.908 s | **0.969 s** | **0.962 s** |
+| aciertos Pi | 97/144 | 97/144 | 97/144 |
+
+El tiempo en la Pi se redujo a la mitad. Además, limitar Tesseract a un solo núcleo no lo hace más lento, ya que en imágenes tan chicas repartir el trabajo entre núcleos no aporta. Se adoptó esa configuración para dejar tres núcleos libres para el resto del sistema.
+
+Durante esta revisión se detectó que la confianza que devuelve Tesseract es 0 en casi todas las lecturas, aun cuando son correctas (139 de 144 en la PC), por or eso no se usa la confianza para decidir entre lecturas y seguimos intentando solucionar esto.
+
+### Cámara del proyecto
+
+Se probó la cámara USB adquirida. Según el fabricante es de 1080p y 180° de ángulo de visión. Tanto Windows como Linux la reconocen correctamente con el controlador estándar de cámaras USB (UVC), y se identifica como un sensor MT9M114 de 1.2 megapíxeles.
+
+Sin embargo, la cámara **no entrega imagen**. En Windows devuelve cuadros completamente negros a un cuadro por segundo. En la Raspberry Pi, con dos herramientas distintas (OpenCV y `v4l2-ctl`), el envío de video se inicia sin errores pero no llega ningún dato. Al repetirse el mismo comportamiento en dos sistemas operativos, con distintos controladores y programas, se concluyó que se trata de una **falla de hardware de la cámara**, y se informó al profesor.
+
+### Pruebas con la webcam de una notebook
+
+Para no detener el desarrollo, se tomaron fotos con la webcam de una notebook (1280×720), de calidad similar a la de una webcam USB. Se colocaron dos patentes de formato anterior (`XSO 059` y `MPT 236`) una al lado de la otra, simulando dos autos en plazas contiguas, y se fotografiaron a 20, 30, 40 y 50 cm con dos tomas por distancia, con luz de día.
+
+<img width="800" alt="d30b_XSO059_MPT236" src="https://github.com/user-attachments/assets/26ab0bda-c0ef-4218-a29d-1e395676025c" />
+
+### Captura de imágenes
+
+Se implementó el módulo de captura con el mismo criterio de intercambiabilidad que los motores: el resto del sistema pide una imagen sin saber de dónde viene. Hay dos fuentes:
+
+- **Cámara:** usa el sistema de video de Linux en la Pi. Antes de cada captura descarta los cuadros acumulados, para que la foto corresponda al momento del evento y no a un instante anterior. Si la cámara no entrega imagen, lo informa en unos segundos en lugar de quedar bloqueada.
+- **Carpeta de fotos:** permite probar el sistema completo sin cámara, por ejemplo con las fotos de la notebook.
+
+### Recorte por plaza
+
+Como la cámara estará fija, cada plaza ocupa siempre la misma zona de la imagen. Se definió una **zona por plaza**, más grande que la patente porque el auto no siempre estaciona en el mismo lugar exacto, y dentro de ella se busca la patente.
+
+El primer enfoque fue buscar el contorno rectangular del marco de la patente, como en el recorte del banco de pruebas, pero no funcionó: el marco tiene poco contraste con el soporte y su contorno queda abierto. Se cambió a buscar **la fila de caracteres**: manchas oscuras más altas que anchas, de altura similar, alineadas y cercanas entre sí. El grupo más grande que cumple estas condiciones es la patente, y se recorta con un margen.
+
+En una de las tomas a 50 cm la S y la O aparecían unidas y no se reconocían como caracteres, lo que separaba la X del resto de la fila. Se amplió la separación máxima permitida entre caracteres para cubrir ese caso.
+
+| distancia | ancho de la patente en la imagen | aciertos |
+|---|:---:|:---:|
+| 20 cm | ~310 px | 4/4 |
+| 30 cm | ~208 px | 4/4 |
+| 40 cm | ~155 px | 4/4 |
+| 50 cm | ~122 px | 4/4 |
+
+El recorte tarda entre 1 y 16 ms. También se verificó que las zonas sin patente (pared, mochila, monitor con texto, un cuadro, el costado de la caja) devuelvan "sin patente", que es lo que debe ocurrir con una plaza vacía.
+
+### Confusión entre 0 y G
+
+En algunas tomas Tesseract leyó `XSOG59` en lugar de `XSO059` (2 de 8 tomas). Al probar distintas variantes de preprocesamiento el error persistió, por lo que se debe al motor: el 0 de la tipografía FE-Schrift tiene un corte que lo asemeja a una G.
+
+Se agregó a la corrección por posición el reemplazo de G por 0 cuando la G aparece en una posición que debe ser número. Se verificó que no modifica ningún resultado del banco de 144 imágenes. Queda como cambio **provisorio**: en las fotos de la notebook hay una sola patente con 0 y una con 6, y el 6 se leyó bien en las 8 tomas. Falta confirmar con más patentes que un 6 no se confunda también con G, en cuyo caso el reemplazo produciría una patente válida pero incorrecta.
+
+### Pipeline y base de datos
+
+Se implementó el orquestador del sistema, que atiende dos eventos por plaza:
+
+- **Plaza ocupada:** captura la imagen, recorta la zona de esa plaza y lee la patente. Realiza hasta tres capturas y se queda con la lectura válida más repetida; si las dos primeras coinciden, no hace la tercera. Si ninguna lectura es válida, la plaza se registra como ocupada con patente desconocida.
+- **Plaza libre:** cierra el registro de esa plaza.
+
+Los datos se guardan en una base SQLite con dos tablas: `estadias` (qué patente ocupa cada plaza, con hora de ingreso y egreso), que es la que podria consultar el tótem, y `lecturas`, con el detalle de cada lectura y la latencia de cada etapa, para diagnóstico.
+
+Con dos tomas distintas por escena, la votación resolvió los casos de lectura inválida: la lectura inválida no suma votos y la otra toma aporta la correcta. En una simulación completa (entrada de los dos autos, consulta de cada patente como lo haría el tótem y salida) se encontraron 8/8 patentes.
+
+| etapa (Raspberry Pi) | mediana |
+|---|:---:|
+| captura | 44 ms |
+| recorte | 9 ms |
+| OCR (dos lecturas) | 1610 ms |
+| **total por patente** | **1.67 s** |
+
+### Reinicio de la Raspberry Pi y reloj del sistema
+
+En un momento, detuvimos las pruebas y se apago la Raspberry, al volver el reloj arrancó con 2.6 horas de atraso hasta sincronizarse por internet. La Raspberry Pi no tiene un reloj con batería y, al encender, recupera la última hora guardada. Para no registrar estadías con una hora incorrecta, el pipeline espera a que el reloj esté sincronizado antes de guardar cualquier evento.
+
+### Próximos pasos
+
+- Instalar el broker MQTT en la Pi e implementar el programa que recibe los avisos del ESP32 (plaza ocupada / plaza libre) y ejecuta el pipeline.
+- Configurar el pipeline como servicio del sistema, para que arranque solo al encender la Pi.
+- Releer periódicamente las plazas ocupadas con patente desconocida.
+- Fotografiar patentes con 0 y 6 para confirmar o descartar el reemplazo de G por 0.
+- Con la nueva cámara: calibrar las zonas de las plazas en la maqueta, definir la demora entre el aviso del sensor y la captura, y medir la latencia completa desde el aviso del ESP32 hasta el registro.
