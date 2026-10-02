@@ -211,6 +211,74 @@ No hay un motor mejor en términos absolutos. PaddleOCR es el más preciso en co
 - El paso más urgente es medir tiempo y memoria de los tres motores en la Raspberry Pi 3, ya que de ese dato depende la elección final.
 - El entrenamiento del Motor con la fuente especifica (fine-tuning) queda a la espera, hasta ver los resultados con las imagenes sacadas con la camara del proyecto.
 
+## 24/09/2026
+
+### Investigación — Comunicación ESP32 ↔ Raspberry Pi (MQTT)
+
+Se comenzó la investigación del módulo de comunicación entre el ESP32 (sensores HC-SR04 y LED bicolor) y la Raspberry Pi 3 (broker, backend, OCR, base de datos y servidor web). En esta etapa no se realizaron pruebas prácticas: el objetivo fue comprender el protocolo y definir el diseño de la comunicación.
+
+### Conceptos de MQTT relevados
+
+MQTT es un protocolo de mensajería liviano que funciona sobre TCP (puerto 1883). Se basa en el patrón **publicación/suscripción**: los clientes no se comunican directamente, sino a través de un intermediario, el **broker** (Mosquitto, en la Raspberry). El ESP32 **publica** mensajes en un **tópico** y el backend, **suscripto** a ese tópico, los recibe. Ni el ESP32 ni el backend se conocen entre sí, solo conocen al broker.
+
+- **Tópicos:** nombres jerárquicos separados por `/`. El comodín `+` reemplaza un nivel, por lo que una sola suscripción a `parkfinder/plaza/+/estado` recibe el estado de todas las plazas. Esto permite agregar plazas sin modificar el backend.
+- **QoS (calidad de servicio):** la garantía de entrega entre cada cliente y el broker. QoS 0: el mensaje se envía una vez y puede perderse. QoS 1: se reenvía hasta recibir confirmación; no se pierde, pero puede llegar duplicado. QoS 2: llega exactamente una vez, con mayor costo. TCP garantiza la entrega mientras la conexión está activa; QoS cubre los casos en que la conexión se corta (caída del WiFi o reinicio del broker).
+- **Mensajes retenidos:** el broker guarda el último mensaje de un tópico y lo entrega a quien se suscriba después.
+- **Keep alive y LWT (*Last Will and Testament*):** el cliente se reporta periódicamente al broker; si deja de hacerlo, el broker publica en su nombre un mensaje de "testamento" definido al conectarse. Permite detectar que el ESP32 se desconectó.
+
+### ¿Cómo se entera la Raspberry de que el ESP32 publicó?
+
+La suscripción se realiza una sola vez, al iniciar el backend. La conexión TCP con el broker queda abierta y, cuando el ESP32 publica, el broker **envía** el mensaje por esa conexión (*push*); el backend no consulta periódicamente si hay novedades. Mientras no llegan mensajes, el bucle de red de la biblioteca queda en espera, prácticamente sin consumo de CPU. Al llegar un mensaje, la biblioteca invoca automáticamente una función definida por el grupo (*callback*).
+
+### Decisiones tomadas
+
+| Tema | Decisión | Fundamento |
+|------|----------|------------|
+| Color del LED | Lo decide el ESP32 localmente | Respuesta inmediata e independiente de la red. En consecuencia, el ESP32 solo publica y no necesita suscribirse. |
+| Frecuencia de publicación | Solo ante un cambio de estado (llega o se retira un vehículo) | Cada mensaje representa un evento con significado y se reduce el tráfico. |
+| Tópicos | `parkfinder/plaza/<n>/estado` | Escalable mediante el comodín `+`. |
+| Formato del mensaje | JSON | Transporta todos los datos que requiere la base de datos. |
+| Marca de tiempo | La asigna la Raspberry al recibir el mensaje | El ESP32 no dispone de reloj confiable y la maqueta puede no tener internet para sincronizar la hora (NTP). |
+
+Borrador del mensaje:
+
+```json
+{ "plaza": 1, "estado": "ocupada", "distancia_cm": 12.4, "seq": 57 }
+```
+
+El campo `seq` es un contador que aumenta con cada mensaje y permite detectar duplicados o mensajes perdidos.
+
+### Consecuencias de publicar solo ante cambios (propuestas a validar)
+
+Al publicar únicamente ante cambios, cada mensaje es crítico: si se pierde el aviso de ingreso de un vehículo, la Raspberry no ejecuta el OCR y el error no se corrige solo, como sí ocurriría con una publicación periódica. Por eso se propone:
+
+1. **QoS 1** tanto al publicar (ESP32) como al suscribirse (backend).
+2. **Backend idempotente:** como QoS 1 puede entregar duplicados, el backend compara con el último estado conocido de la plaza y descarta el mensaje si no hubo cambio, evitando repetir el OCR.
+3. **Mensajes retenidos**, para que el backend recupere el estado actual de cada plaza tras un reinicio.
+4. **Publicar el estado de todas las plazas al (re)conectarse** el ESP32, por si hubo cambios durante la desconexión.
+5. **LWT** en `parkfinder/esp32/estado` (`"online"` / `"offline"`).
+6. **Filtrado de ruido previo a publicar:** una lectura falsa del HC-SR04 dispararía un OCR innecesario. El cambio de estado debe confirmarse con varias lecturas antes de publicarse (a coordinar con el módulo de sensores).
+
+### Biblioteca MQTT del ESP32: `umqtt.simple`
+
+Se revisó el código fuente de `umqtt.simple` (micropython-lib) y se identificaron sus limitaciones: publica con QoS 0 o 1 (QoS 2 no está implementado), soporta LWT y mensajes retenidos, pero no mantiene la conexión por sí sola (hay que llamar a `ping()` o `check_msg()` en el bucle principal) y no se reconecta automáticamente. Tampoco reenvía un mensaje que falló tras reconectar, por lo que el módulo de comunicación deberá guardar los mensajes pendientes y reintentarlos.
+
+### Organización del código del ESP32
+
+Se propone separar el código en módulos, siguiendo el criterio adoptado para los motores de OCR:
+
+```
+main.py          -> bucle principal
+sensores.py      -> lectura de HC-SR04 y control de LED
+comunicacion.py  -> WiFi + MQTT
+```
+
+La interfaz de `comunicacion.py` se reduce a `conectar()`, `publicar_estado(plaza, estado, distancia_cm)` y `atender()` (mantener la conexión, reconectar y reenviar pendientes). De esta forma, el módulo de sensores no depende de MQTT, y la comunicación puede probarse sin los sensores armados, publicando datos simulados.
+
+### Configuración de Mosquitto
+
+A partir de la versión 2.0, Mosquitto sin configuración solo acepta conexiones desde la propia Raspberry. Para que el ESP32 pueda conectarse es necesario declarar `listener 1883` y definir la autenticación (`allow_anonymous true` para pruebas, o usuario y contraseña). Además, conviene asignar a la Raspberry una IP fija en la red.
+
 ## 01/10/2026
 
 ### Puesta en marcha de la Raspberry Pi 3 B+ y migración del módulo OCR
