@@ -449,6 +449,91 @@ En un momento, detuvimos las pruebas y se apago la Raspberry, al volver el reloj
 - Fotografiar patentes con 0 y 6 para confirmar o descartar el reemplazo de G por 0.
 - Con la nueva cámara: calibrar las zonas de las plazas en la maqueta, definir la demora entre el aviso del sensor y la captura, y medir la latencia completa desde el aviso del ESP32 hasta el registro.
 
+## 06/10/2026
+
+### Sensado de ocupación y modularización del firmware del ESP32
+
+El objetivo fue poner en marcha el sensado de ocupación con el ESP32 (lectura del HC-SR04, filtrado de ruido, LED bicolor y segunda plaza) y modularizar el código para preparar la incorporación de la comunicación MQTT. El ESP32 se programa con **Arduino IDE** (C++), por resultar el entorno más simple y con más documentación disponible para el HC-SR04 y para MQTT.
+
+### Lectura del sensor HC-SR04 (plaza 1)
+
+| Sensor | Conexión |
+|--------|----------|
+| VCC | VIN del ESP32 (5 V del USB) |
+| GND | GND |
+| Trig | GPIO 13 |
+| Echo | GPIO 12, a través de un divisor de tensión (1 kΩ en serie y 2 kΩ a GND) |
+
+El divisor es necesario porque el Echo entrega 5 V y los GPIO del ESP32 admiten como máximo 3,3 V.
+
+Un pulso de 10 µs en Trig dispara una ráfaga ultrasónica de 40 kHz, y el ancho del pulso en Echo corresponde al tiempo de ida y vuelta del sonido. La distancia se calcula como `tiempo (µs) × 0,0343 / 2`. El pulso se mide con `pulseIn()` con un *timeout* de 30 ms (alcance de unos 5 m); si no hay eco, `pulseIn()` devuelve 0 y la función de medición lo informa como -1. El primer programa imprimió la distancia y avisó correctamente cuando un objeto entraba en un umbral de 10 cm.
+
+### Estado de la plaza y filtrado de ruido
+
+Se modificó el programa para informar solo los cambios de estado (`Plaza 1: ocupada (x cm)` / `Plaza 1: libre`), considerando las lecturas sin eco como plaza libre. Para evitar falsos cambios, por ejemplo al pasar la mano frente al sensor, se implementaron dos técnicas, que resuelven la propuesta de filtrado:
+
+- **Histéresis:** la plaza se ocupa con una distancia de 10 cm o menos, y se libera recién con más de 13 cm. Así un objeto en el límite no hace oscilar el estado.
+- **Confirmación por lecturas consecutivas:** el estado cambia solo si varias lecturas seguidas coinciden. Con 5 lecturas cada 100 ms (0,5 s), pasar la mano todavía generaba una detección; con **15 lecturas (~1,5 s)** funcionó correctamente.
+
+### LED bicolor
+
+Se usa un LED bicolor de 2 patas (dos LED en antiparalelo) con una resistencia en serie. No hay un pin "rojo" y otro "verde": el color depende del sentido de la corriente, es decir, de cuál de los dos pines está en alto (rojo = ocupada, verde = libre). En el código se mantienen los nombres `pinLedRojo` y `pinLedVerde`, aclarando esto en el comentario.
+
+En la primera prueba, con el LED entre GPIO 33 y GPIO 32, **no encendió en ningún sentido**, ni siquiera con un programa que alternaba el sentido de la corriente cada 2 s sin depender del sensor. Las patas estaban en filas distintas de la protoboard (36 y 37), por lo que no había cortocircuito; la hipótesis fue que podrían estar mal conectadas en la protoboard.
+
+Luego se unificó en un solo programa el sensor de la plaza 1 con su filtrado y el LED, reubicado en **GPIO 25 y 26**. La función `actualizarLed()` se llama solo cuando se confirma un cambio de estado, y al arrancar la plaza se inicia como libre (verde). En esta ubicación el LED funcionó correctamente.
+
+### Segunda plaza (sin resolver)
+
+Se reestructuró el código para que sea escalable: cada plaza es un `struct` con su número, pines, estado y contador de confirmación, y todas se guardan en un arreglo que se recorre con la misma lógica de filtrado. Los sensores se miden de a uno, para que uno no capte el eco del otro.
+
+El sensor de la plaza 2, con su propio divisor, **devuelve siempre -1** (sin eco):
+
+| Prueba | Resultado |
+|--------|-----------|
+| Impresión de depuración de la distancia de la plaza 2 (Trig GPIO 25, Echo GPIO 26) | -1 constante |
+| Intercambio de los módulos de los sensores | La plaza 2 sigue en -1 |
+| Plaza 1 desconectada, para descartar interferencias | La plaza 2 sigue en -1 |
+| Cambio de pines a Trig GPIO 27 y Echo GPIO 34 | La plaza 2 sigue en -1 |
+
+Como se descartaron el código, los pines y el módulo del sensor, la causa más probable es el cableado de la plaza 2 en la protoboard.
+
+### Arquitectura del firmware
+
+Se adoptó la estructura planteada por el equipo, con un módulo por responsabilidad, cada uno con su `.h` (que es lo que incluye el programa principal) y su `.cpp`:
+
+- **`sensores`:** mide la distancia, aplica el filtrado, actualiza el LED y avisa cuando hay un cambio de estado.
+- **`comunicacion`** (a implementar): conexión WiFi y MQTT, y publicación de cada cambio de estado.
+- **`parkfinder_esp32.ino`:** programa principal que mide y publica.
+
+Ajustes acordados para la comunicación:
+
+- **Al reconectar al broker se envía el estado actual de las plazas que no se pudieron publicar.** Si hubo varios cambios durante la desconexión, solo se envía el último, que es el estado real; así se evita que el broker retenga un estado desactualizado, en línea con el requerimiento de consistencia del plan.
+- **Los reintentos de reconexión se programan con `millis()`** (cada 5 s) en lugar de esperar en un bucle, para que el ESP32 siga midiendo y actualizando los LED aunque no haya red. Cada intento de `connect()` sigue bloqueando hasta que el broker responde o vence el tiempo de espera.
+
+Esta separación permite incorporar más adelante LWT u otras mejoras de la comunicación modificando solo ese módulo.
+
+### Módulo de sensores
+
+Se implementaron `sensores.h` y `sensores.cpp`, conservando la lógica y los parámetros anteriores:
+
+- Cada plaza es un `struct` (número, pines del sensor y del LED, estado, contador y última distancia) dentro de una tabla. Agregar una plaza implica sumar una línea.
+- Las funciones internas (`medirDistanciaCm`, `lecturaIndicaOcupada`, `actualizarLed`) y los datos son privados del archivo (`static` / `namespace`): el programa principal solo accede a la interfaz pública.
+- Las plazas se miden por turnos, una por llamada, para que nunca disparen dos sensores a la vez. Cada plaza se mide cada `INTERVALO_MS × cantidad de plazas`.
+
+| Función pública | Qué hace |
+|---|---|
+| `sensoresIniciar()` | Configura los pines de todas las plazas y pone los LED en verde |
+| `sensoresActualizar(evento)` | Mide una plaza y devuelve `true` solo cuando se confirma un cambio de estado, cargando en `evento` la plaza, el nuevo estado y la distancia |
+| `sensoresCantidadPlazas()` y `sensoresEstadoActual(indice)` | Consultan el estado sin medir; se usan para publicar el estado inicial |
+
+Los datos de cada cambio viajan en el `struct EventoPlaza` (plaza, estado y distancia), que es lo que recibirá el módulo de comunicación para publicar. Se escribió un `parkfinder_esp32.ino` de prueba que muestra el estado inicial y los eventos en el Monitor Serie, con el lugar marcado donde irá la publicación MQTT, y se verificó que el proyecto compila.
+
+### Próximos pasos
+
+- Implementar `comunicacion.h` / `comunicacion.cpp` y conectarlo en el programa principal.
+- Plaza 2: revisar el cableado con multímetro (5 V entre VCC y GND en el sensor, y continuidad de Trig y Echo hasta el ESP32); si no aparece la falla, rearmar el circuito copiando la disposición de la plaza 1. Asignarle pines para el LED.
+
 ## 07/10/2026
 
 ### Mensajería MQTT, elección de la cámara y prueba de punta a punta en la Raspberry Pi
