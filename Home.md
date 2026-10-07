@@ -259,21 +259,21 @@ Al publicar únicamente ante cambios, cada mensaje es crítico: si se pierde el 
 5. **LWT** en `parkfinder/esp32/estado` (`"online"` / `"offline"`).
 6. **Filtrado de ruido previo a publicar:** una lectura falsa del HC-SR04 dispararía un OCR innecesario. El cambio de estado debe confirmarse con varias lecturas antes de publicarse (a coordinar con el módulo de sensores).
 
-### Biblioteca MQTT del ESP32: `umqtt.simple`
+### Biblioteca MQTT del ESP32: arduino-mqtt
 
-Se revisó el código fuente de `umqtt.simple` (micropython-lib) y se identificaron sus limitaciones: publica con QoS 0 o 1 (QoS 2 no está implementado), soporta LWT y mensajes retenidos, pero no mantiene la conexión por sí sola (hay que llamar a `ping()` o `check_msg()` en el bucle principal) y no se reconecta automáticamente. Tampoco reenvía un mensaje que falló tras reconectar, por lo que el módulo de comunicación deberá guardar los mensajes pendientes y reintentarlos.
+Se utilizará la biblioteca **MQTT de Joël Gähwiler** (repositorio `256dpi/arduino-mqtt`), que a diferencia de PubSubClient permite publicar con **QoS 0, 1 y 2**, además de mensajes retenidos y LWT. Según su documentación, `loop()` debe llamarse en cada vuelta del programa principal para mantener la conexión (*keep alive* por defecto de 10 s) y la biblioteca no se reconecta automáticamente: si `connected()` devuelve falso, hay que volver a llamar a `connect()`. Tampoco reenvía un mensaje que falló, por lo que el módulo de comunicación deberá guardar los cambios no confirmados y reenviarlos al reconectarse.
 
 ### Organización del código del ESP32
 
-Se propone separar el código en módulos, siguiendo el criterio adoptado para los motores de OCR:
+Se propone separar el código en módulos, siguiendo el criterio adoptado para los motores de OCR. En Arduino cada módulo es un par de archivos: el `.h` declara qué funciones ofrece y el `.cpp` cómo las implementa.
 
 ```
-main.py          -> bucle principal
-sensores.py      -> lectura de HC-SR04 y control de LED
-comunicacion.py  -> WiFi + MQTT
+parkfinder_esp32.ino     -> setup() y loop(): une los módulos
+sensores.h / .cpp        -> lectura de HC-SR04 y control de LED
+comunicacion.h / .cpp    -> WiFi + MQTT
 ```
 
-La interfaz de `comunicacion.py` se reduce a `conectar()`, `publicar_estado(plaza, estado, distancia_cm)` y `atender()` (mantener la conexión, reconectar y reenviar pendientes). De esta forma, el módulo de sensores no depende de MQTT, y la comunicación puede probarse sin los sensores armados, publicando datos simulados.
+La interfaz de comunicación se reduce a `comunicacionConectar()`, `publicarEstado(plaza, ocupada, distanciaCm)` y `comunicacionAtender()` (mantener la conexión, reconectar y reenviar los cambios pendientes). De esta forma, el módulo de sensores no depende de MQTT, y la comunicación puede probarse sin los sensores armados, publicando datos simulados.
 
 ### Configuración de Mosquitto
 
