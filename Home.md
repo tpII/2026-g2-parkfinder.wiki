@@ -448,3 +448,122 @@ En un momento, detuvimos las pruebas y se apago la Raspberry, al volver el reloj
 - Releer periódicamente las plazas ocupadas con patente desconocida.
 - Fotografiar patentes con 0 y 6 para confirmar o descartar el reemplazo de G por 0.
 - Con la nueva cámara: calibrar las zonas de las plazas en la maqueta, definir la demora entre el aviso del sensor y la captura, y medir la latencia completa desde el aviso del ESP32 hasta el registro.
+
+## 07/10/2026
+
+### Mensajería MQTT, elección de la cámara y prueba de punta a punta en la Raspberry Pi
+
+### Revisión del avance frente al plan
+
+Se contrastó lo realizado con las tareas comprometidas en el Plan de Proyecto para el informe de octubre. El reconocimiento de patentes y la persistencia estaban cubiertos; la mensajería entre el ESP32 y la Raspberry Pi y la cámara definitiva seguían pendientes, por lo que se priorizaron esas partes.
+
+### Estructura de tópicos MQTT
+
+Se acordó con el grupo la estructura de los mensajes debe ser:
+
+| Tópico | Contenido | Publica |
+|---|---|---|
+| `parkfinder/plaza/1` | `ocupada` / `libre` | HC-SR04 de la plaza 1 (izquierda vista desde la cámara) |
+| `parkfinder/plaza/2` | `ocupada` / `libre` | HC-SR04 de la plaza 2 (derecha) |
+
+Se publica con QoS 1 (entrega garantizada al menos una vez) y con la marca *retain*, para que el broker conserve el último estado de cada plaza y se lo entregue a quien se conecte después. El ESP32 publica solo cuando el estado cambia, después de filtrar la lectura del sensor.
+
+### Broker y suscriptor en la Raspberry Pi
+
+Se instaló el broker Mosquitto en la Raspberry Pi, habilitando el puerto 1883 para la red local (por defecto solo acepta conexiones del mismo equipo). Para la maqueta quedó sin autenticación; está prevista la incorporación de usuario y contraseña.
+
+Se implementó el programa que recibe los avisos y ejecuta el pipeline de lectura. Se suscribe a `parkfinder/plaza/+` y, según el contenido, registra el ingreso o el egreso del vehículo. Decisiones de diseño:
+
+- **Atención en cola:** los avisos se procesan de a uno, porque hay una sola cámara, y la lectura no bloquea la comunicación con el broker.
+- **Avisos repetidos:** un aviso que no cambia el estado conocido de la plaza se ignora, para no duplicar estadías. El estado inicial se toma de la base de datos, de modo que un reinicio de la Pi no altera el registro.
+- **Espera antes de capturar:** se espera un segundo entre el aviso de ocupación y la captura, ya que el sensor detecta el vehículo antes de que termine de estacionar.
+- **Reconexión y sesión persistente:** el programa se reconecta solo ante una caída del broker o de la red, y el broker conserva los avisos recibidos mientras el programa está detenido.
+- **Captura fallida:** si la cámara no entrega imagen, la plaza se registra como ocupada con patente desconocida, en lugar de perder el evento.
+
+Se probó primero con un simulador del ESP32 ejecutado desde la PC y fotos de la webcam de la notebook: se registraron las entradas y salidas, se ignoraron los avisos repetidos y los mensajes con formato inválido, y dos avisos casi simultáneos se atendieron en orden. Con el broker y el suscriptor activos quedan 728 MB de memoria libres: la Raspberry Pi 3 sostiene el procesamiento junto a la mensajería.
+
+### Red para la presentación en la facultad
+
+Las redes institucionales suelen requerir usuario por persona, un portal de acceso o aislar a los equipos entre sí, lo que impediría la comunicación por MQTT. Se decidió usar un punto de acceso propio (un celular compartiendo datos) en 2.4 GHz, ya que el ESP32 no admite 5 GHz. Debe tener internet, porque la Pi sincroniza su hora antes de registrar eventos. El ESP32 debe buscar el broker por nombre (`parkfinder.local`) y no por una IP fija.
+
+### Segunda cámara USB: incompatible con la Raspberry Pi 3
+
+Se recibió una cámara USB con chip Jieli (MJPEG hasta 1920×1080). En la PC funcionó correctamente, pero en la Raspberry Pi todas las imágenes llegaron cortadas: solo la parte superior tenía contenido. Además, con la cámara conectada la Pi no arrancaba.
+
+Se capturaron 40 cuadros por configuración y se descartaron causas de a una: fuente de alimentación, ajustes del driver de video, aceleración del controlador USB, actividad del pendrive y programa de captura. En todos los casos llegaron 0 de 40 cuadros completos. Toda la configuración modificada se restauró a su estado original.
+
+La causa está en cómo la cámara declara su transmisión: ofrece **un único modo**, de alto ancho de banda (tres paquetes de 1023 bytes por microcuadro, el máximo de USB 2.0), que el controlador USB de la Raspberry Pi 3 no sostiene y pierde paquetes sin informarlo. Otras webcams ofrecen varios modos más livianos y el driver elige uno que el controlador puede manejar. La cámara se devolvió.
+
+### Fotografías de un prototipo de maqueta
+
+Antes de devolverla, se utilizó la cámara Jieli desde la PC para fotografiar un prototipo de maqueta: 7 escenas con 3 tomas cada una, que forman una secuencia de entradas y salidas con plazas vacías y, por primera vez, patentes en formato Mercosur. Con una sola configuración de zonas para las 21 fotos se leyeron correctamente 26 de 27 patentes, sin falsos positivos en las 15 plazas vacías y sin errores silenciosos. Un simulacro que recorre las escenas en orden procesó 4 entradas y 5 salidas sin errores, con la base de datos coherente después de cada escena.
+
+<img width="800" alt="e5a_BJ741CY_RE483UK" src="https://github.com/user-attachments/assets/ce2bcfad-38f1-4ec8-a583-4f5f8c7f4c88" />
+
+Se corrigió el recorte para casos con caracteres que aparecen unidos en la imagen (por ejemplo "RE" en RE483UK), que antes quedaban fuera del recuadro.
+
+### Elección de la tercera cámara: Logitech C270
+
+Las especificaciones de los vendedores no garantizan compatibilidad con la Raspberry Pi 3, ya que el modo de transmisión USB no figura en ninguna ficha técnica. Se priorizó un modelo con uso documentado en Raspberry Pi y Linux, de 720p real, sin gran angular y con MJPEG, y se eligió la **Logitech C270**.
+
+La C270 ofrece **siete modos de transmisión**, desde 128 bytes por microcuadro, y el driver elige el más chico que alcanza para la resolución pedida. Se repitió el diagnóstico anterior:
+
+| Formato y resolución | Cuadros completos (C270) | Cuadros completos (Jieli) |
+|---|:---:|:---:|
+| MJPEG 1280×720 | 40 / 40 | 0 / 40 |
+| MJPEG 1280×960 | 40 / 40 | 0 / 40 (a 1920×1080) |
+| YUYV 640×480 | 40 / 40 | no inicia |
+
+La Pi arranca con la cámara conectada, no registró baja tensión y cada captura tarda unos 200 ms. Su resolución máxima real es 1280×960 y el enfoque es fijo.
+
+### Encuadre y calibración de las zonas
+
+Se probaron distintas distancias entre la cámara y las patentes:
+
+| Distancia | Ancho visto | Ancho de la patente en la imagen | Observación |
+|---|:---:|:---:|---|
+| 20 cm | ~18 cm | ~430 px | Patente pegada al borde; foco menos nítido |
+| **30 cm** | ~28 cm | ~290–310 px | Margen a ambos lados; mayor nitidez |
+| 35 cm | ~32 cm | ~250 px | También legible |
+
+Se eligió **30 cm**: las dos plazas entran con margen, cada patente ocupa más del doble del tamaño mínimo con el que el OCR lee correctamente (unos 120 px) y el foco fijo resulta más nítido. La cámara quedó de frente, a la altura de las patentes y centrada entre las plazas. Todavía no tiene los anclajes definitivos, por lo que la calibración deberá revisarse al fijarla.
+
+Se definió la zona de cada plaza sobre una captura real y se verificó que cada una lea su patente y dé "sin patente" con la plaza vacía. Se corrigió un caso en el que el borde oscuro de una caja del fondo estiraba el recuadro de la plaza 2: la fila de caracteres ahora se mide contra su altura mediana.
+
+<img width="800" alt="zonas_y_lectura_1" src="https://github.com/user-attachments/assets/da404efa-31eb-44e5-a546-a34033e1d2ff" />
+
+### Prueba de punta a punta con la cámara real
+
+Se escribió un simulador de sensores que publica desde la PC los mismos mensajes que enviará el ESP32. En la Raspberry Pi corrió el suscriptor con la C270: ante cada aviso de ocupación captura, recorta la plaza, lee la patente, vota entre capturas y registra la estadía.
+
+| Aviso | Resultado | Votos | Tiempo desde el aviso |
+|---|---|:---:|:---:|
+| plaza 2 ocupada | MPT236 | 2/2 | 3.92 s |
+| plaza 1 ocupada | BJ741CY (Mercosur) | 2/2 | 3.09 s |
+| plaza 1 libre | salida registrada | — | — |
+| plaza 1 ocupada | XSO059 | 2/2 | 2.95 s |
+| plaza 2 libre | salida registrada | — | — |
+| plaza 2 ocupada | RE483UK (Mercosur) | 2/2 | 3.07 s |
+| plaza 2 ocupada (repetido) | ignorado, sin duplicar la estadía | — | — |
+
+Las cuatro entradas se leyeron correctamente y la base terminó coherente. El tiempo desde el aviso se reparte en 1 s de espera intencional, unos 0.3 s de captura (dos tomas), unos 20 ms de recorte y alrededor de 1.7 s de OCR (dos lecturas). Los avisos de plaza libre no capturan imagen: solo cierran la estadía.
+
+Al reiniciar el servicio, el broker entregó el último estado retenido de cada plaza y el sistema leyó y registró la plaza ocupada sin un aviso nuevo: un reinicio de la Raspberry Pi no pierde los vehículos ya estacionados.
+
+### Mejoras incorporadas
+
+- **Lectura de práctica al arrancar:** el servicio hace una lectura de prueba al iniciar, para que el primer vehículo no pague la carga inicial del motor OCR.
+- **Texto crudo del OCR:** además de la lectura corregida, se guarda lo que devolvió el motor en cada captura, para analizar qué corrigió el post-proceso. Así se vio que XSO059 se leyó como `XS0G59` y `XS0059` antes de la corrección por posición. La validación con patentes que contengan 0 y 6 queda para noviembre.
+
+### Fuente de alimentación
+
+Se reemplazó el cargador de celular por una fuente nueva, con la que la Raspberry Pi dejó de registrar baja tensión.
+
+### Próximos pasos
+
+- Integrar el ESP32 real y bajar la espera previa a la captura a 0–0.5 s, ya que el ESP32 confirma la ocupación durante 1.5 s antes de avisar; la latencia esperada es de 2 a 2.5 s desde el aviso.
+- Anclar la cámara y repetir la calibración de las zonas.
+- Medir el consumo de corriente de la Raspberry Pi y del ESP32.
+- Implementar la interfaz web del tótem e instalar el servicio de arranque automático.
+- Configurar el punto de acceso en 2.4 GHz en la Pi y en el ESP32.
+- Entregar el informe de avance de octubre.
