@@ -544,7 +544,7 @@ Se contrastó lo realizado con las tareas comprometidas en el Plan de Proyecto p
 
 ### Estructura de tópicos MQTT
 
-Se acordó con el grupo la estructura de los mensajes debe ser:
+Se acordó con el grupo la siguiente estructura de los mensajes:
 
 | Tópico | Contenido | Publica |
 |---|---|---|
@@ -599,7 +599,7 @@ La C270 ofrece **siete modos de transmisión**, desde 128 bytes por microcuadro,
 | MJPEG 1280×960 | 40 / 40 | 0 / 40 (a 1920×1080) |
 | YUYV 640×480 | 40 / 40 | no inicia |
 
-La Pi arranca con la cámara conectada, no registró baja tensión y cada captura tarda unos 200 ms. Su resolución máxima real es 1280×960 y el enfoque es fijo.
+Al igual que con la cámara anterior, la Pi no arranca desde el pendrive si la cámara está conectada, por lo que se enchufa después del encendido. Una vez conectada, la Pi no registró baja tensión y cada captura tarda unos 200 ms. Su resolución máxima real es 1280×960 y el enfoque es fijo.
 
 ### Encuadre y calibración de las zonas
 
