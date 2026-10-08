@@ -652,3 +652,29 @@ Se reemplazó el cargador de celular por una fuente nueva, con la que la Raspber
 - Implementar la interfaz web del tótem e instalar el servicio de arranque automático.
 - Configurar el punto de acceso en 2.4 GHz en la Pi y en el ESP32.
 - Entregar el informe de avance de octubre.
+
+## 08/10/2026
+
+### Integración de sensores, LED y MQTT en el ESP32
+
+Se unió en el firmware del ESP32 el módulo de sensores (HC-SR04 con filtrado y LED bicolor) con el nuevo módulo de comunicación, siguiendo la estructura de tópicos acordada: tema `parkfinder/plaza/<n>`, contenido `ocupada` o `libre`, QoS 1 y `retain = true`. El programa principal (`parkfinder_esp32.ino`) es el único archivo que conoce a ambos módulos: cuando `sensoresActualizar()` confirma un cambio, lo muestra en el Monitor Serie y lo pasa a `publicarEstado()`.
+
+### Módulo de comunicación
+
+Se implementaron `comunicacion.h` y `comunicacion.cpp` con la biblioteca MQTT de Joël Gähwiler (`256dpi/arduino-mqtt`). El módulo no depende de los sensores: recibe datos simples (plaza, estado y distancia) y se encarga solo de publicarlos.
+
+- **Último estado por plaza:** el módulo guarda el estado de cada plaza con una marca de "pendiente", que se borra recién cuando el broker confirma la recepción (QoS 1). Si no hay conexión o la publicación falla, el estado queda pendiente y se reenvía al reconectar. Si se acumulan varios cambios, solo se envía el último, que es el estado real.
+- **Estado inicial:** al arrancar, el estado de todas las plazas queda pendiente y se publica (retenido) apenas se establece la conexión.
+- **Sin bloquear el sensado:** el WiFi se reconecta solo (`setAutoReconnect`) y la conexión al broker se reintenta cada 5 s controlando el tiempo con `millis()`, de modo que el ESP32 sigue midiendo y actualizando el LED aunque no haya red. Se configuró un tiempo de espera de 1 s para las operaciones MQTT, que acota cuánto puede demorar cada intento de conexión o la espera de la confirmación de una publicación.
+- **Mantenimiento de la conexión:** `comunicacionAtender()` se llama en cada vuelta de `loop()`; atiende el tráfico MQTT (*keep alive* de 10 s), informa los cambios de estado del WiFi, reconecta y reenvía los pendientes.
+
+### Prueba con un sensor y un LED
+
+Se probó el programa completo con la plaza 1 (un HC-SR04 y un LED bicolor en GPIO 25 y 26), usando como broker Mosquitto en la PC en lugar de la Raspberry Pi y una terminal suscripta a los temas de las plazas. Se comprobó el funcionamiento correcto: el LED reflejó el estado de la plaza y cada cambio confirmado por el filtrado llegó a la terminal como `ocupada` o `libre` en `parkfinder/plaza/1`.
+
+### Próximos pasos del ESP32
+
+- Agregar el segundo sensor y el segundo LED (plaza 2, a la derecha vista desde la cámara).
+- Probar la reconexión: cortar el broker y el WiFi, cambiar el estado de la plaza durante el corte y verificar que al volver se publique el estado final.
+- Conectar el ESP32 al broker de la Raspberry Pi y probar el sistema completo con el suscriptor y la cámara.
+- Buscar el broker por nombre (`parkfinder.local`) en lugar de una IP fija, como se definió para la red de la presentación.
