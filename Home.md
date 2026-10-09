@@ -678,3 +678,87 @@ Se probó el programa completo con la plaza 1 (un HC-SR04 y un LED bicolor en GP
 - Probar la reconexión: cortar el broker y el WiFi, cambiar el estado de la plaza durante el corte y verificar que al volver se publique el estado final.
 - Conectar el ESP32 al broker de la Raspberry Pi y probar el sistema completo con el suscriptor y la cámara.
 - Buscar el broker por nombre (`parkfinder.local`) en lugar de una IP fija, como se definió para la red de la presentación.
+
+## 09/10/2026
+
+### ESP32 con dos plazas e integración con la Raspberry Pi
+
+Se retomaron los próximos pasos de la entrada anterior: se revisó el firmware, se armó la plaza 2 y se probó por primera vez el ESP32 conectado a la Raspberry Pi, con la cámara y el suscriptor reales.
+
+### Revisión del firmware y correcciones
+
+Se revisó el firmware (`sensores`, `comunicacion` y `parkfinder_esp32.ino`) contra lo acordado en la bitácora y contra el servicio que corre en la Raspberry Pi (`ocr/suscriptor.py`). El tópico (`parkfinder/plaza/<n>`), el contenido (`ocupada` / `libre`), QoS 1 y *retain* coinciden con lo que espera el suscriptor. Se corrigieron cuatro puntos; la lógica de medición, los umbrales y los pines no cambiaron.
+
+| # | Problema | Corrección |
+|---|---|---|
+| 1 | Al encender, el estado inicial de las plazas se publicaba como `libre` sin haber medido. Con un auto estacionado, la Raspberry Pi recibía un `libre` (cerraba la estadía) y segundos después un `ocupada` (abría una nueva): una salida y una entrada que no ocurrieron. | Cada plaza arranca con estado **desconocido** y el LED apagado. El estado inicial se confirma midiendo, con el mismo criterio que un cambio, antes de publicarlo. |
+| 2 | La confirmación del cambio se hacía con 15 lecturas consecutivas. Como las plazas se miden por turnos, con dos plazas esas 15 lecturas tardaban 3 s en lugar de 1,5 s. | La confirmación pasa a medirse por **tiempo**: 1,5 s con un mínimo de 5 lecturas, sin depender de la cantidad de plazas. |
+| 3 | El broker se configuraba por una IP fija, que cambia según la red (la de la casa, el hotspot del celular). | El ESP32 busca la Raspberry Pi por nombre (`parkfinder.local`, mDNS) en cada intento de conexión. |
+| 4 | La contraseña del WiFi estaba en el código. | Los datos de la red pasan a `secretos.h`, que no se sube al repositorio. Se sube una plantilla, `secretos_ejemplo.h`. |
+
+El firmware compila sin errores ni advertencias para ESP32 con la biblioteca `MQTT` 2.5.3 de Joël Gähwiler.
+
+### Plaza 2 y alimentación
+
+Se armó la plaza 2 y funcionó tras rehacer su cableado (el 06/10 daba siempre "sin eco"). Quedó así:
+
+| Señal | Plaza 1 (izquierda vista desde la cámara) | Plaza 2 (derecha) |
+|---|---|---|
+| HC-SR04 VCC / GND | VIN / GND | VIN / GND |
+| Trig | GPIO 13 | GPIO 27 |
+| Echo (divisor de 1 kΩ en serie y 2 kΩ a GND) | GPIO 12 | GPIO 34 (solo entrada, sin función en el arranque) |
+| LED bicolor (resistencia de 220 Ω) | GPIO 25 (rojo) / 26 (verde) | GPIO 32 (rojo) / 33 (verde) |
+
+El LED de la plaza 2 quedó en los GPIO 32 y 33 porque son salidas libres del mismo lado de la placa. Todas las masas son comunes.
+
+**Alimentación:** el ESP32 se alimenta por micro-USB, con un cargador de celular de 5 V (o con la PC al programarlo). Los HC-SR04 toman la tensión del pin VIN, que con alimentación USB entrega los 5 V del puerto menos la caída de un diodo de la placa. Se midió con el tester: **VIN entre 4,7 y 4,9 V** y 3V3 en 3,29 V. El HC-SR04 funciona desde 4,5 V, así que alcanza. Los LED se alimentan desde los GPIO (3,3 V) y no desde la fuente. La fuente MB102 no se usó por falta de un cable de entrada.
+
+### Pruebas del ESP32 solo (Monitor Serie)
+
+- **Estado inicial:** al encender, cada plaza confirmó su estado en 1,5 a 3 s. Encendido con objetos delante de los sensores, el primer mensaje fue `ocupada`, sin un `libre` previo (corrección 1 verificada).
+- **Las dos plazas y los dos LED** cambiaron correctamente al poner y sacar un objeto.
+- **Hotspot:** el ESP32 se conectó al hotspot del celular y encontró la Raspberry Pi por nombre (`parkfinder.local`).
+- **Publicación:** cada cambio confirmado se publicó y el broker lo confirmó en 0,1 a 0,4 s. Los cambios ocurridos sin conexión se enviaron al reconectar, solo el último estado de cada plaza.
+
+### Integración ESP32 → Raspberry Pi
+
+Se probó el sistema completo con el ESP32 y la Raspberry Pi conectados al hotspot, la cámara C270 y el suscriptor corriendo. La caja con la patente, frente al sensor, simuló el auto.
+
+| Entrada | Patente | Votos | Desde el aviso hasta el registro |
+|---|---|:---:|:---:|
+| Plaza 1 | RE483UK (Mercosur) | 2/2 | 2,98 s |
+| Plaza 2 | MPT236 | 2/2 | 2,90 s |
+| Plaza 2 | BJ741CY (Mercosur) | 2/2 | 2,95 s |
+| Plaza 1 | XSO059 | 2/2 | 2,95 s |
+| Plaza 2 | MPT236 | 2/2 | 2,89 s |
+
+**5 de 5 entradas** leídas correctamente y todas las salidas registradas. Es la primera prueba completa con el ESP32 real: sensor, LED, MQTT por el hotspot, cámara, OCR y base de datos. En esa corrida la Raspberry Pi todavía esperaba 1 s antes de capturar.
+
+### Problema: sesión persistente del suscriptor
+
+El suscriptor usaba sesión persistente (`clean_session=False`), elegida el 05/10 para no perder avisos durante un reinicio del servicio. Al arrancar, el broker le entregó los **10 avisos que el ESP32 había publicado en los 13 minutos anteriores**, mientras se acomodaba la maqueta. Cada `ocupada` viejo disparó una captura de la escena actual y abrió estadías falsas.
+
+Se cambió a **sesión limpia**. Al conectarse, el estado llega solo por los **mensajes retenidos**, que dan el último estado real de cada plaza. Se verificó apagando el servicio, publicando 6 avisos y arrancándolo: llegaron solo los 2 estados finales. También se verificó en la prueba siguiente con el ESP32.
+
+### Espera antes de capturar
+
+La espera de la Raspberry antes de capturar se bajó de 1 s a 0 s por defecto, porque el ESP32 ya confirma 1,5 s con el auto quieto antes de avisar. La latencia de la Raspberry desde el aviso quedó en unos 2,0 s (antes unos 2,9 s). Desde que el auto llega hasta el registro: 1,5 s de confirmación, 0,3 s de publicación y unos 2,0 s de la Raspberry Pi, en total unos 3,8 s.
+
+### Cámara y maqueta
+
+- **Arranque con la cámara:** con la C270 conectada, la Raspberry Pi tampoco arranca desde el pendrive (igual que con la cámara Jieli). Se enciende sin la cámara y se la enchufa una vez iniciado el sistema; después funciona sin problemas.
+- **Maqueta reordenada:** las cajas con las patentes se acercaron para quedar a menos de 10 cm de los sensores, y las zonas de las plazas dejaron de coincidir con la imagen. Se reubicó la cámara a **30 cm** de las patentes en su posición de estacionado, y el nuevo script `verificar_zonas.py` confirmó que las zonas coinciden sin recalibrar.
+
+### Lecturas fallidas observadas
+
+En una segunda corrida sin espera previa, con las cajas movidas a mano, XSO059 y BJ741CY se leyeron a veces con una "U" en lugar del 0 o de la C: el carácter perdió su parte superior. Pasó en 5 de 13 entradas: 3 quedaron sin leer y 2 se registraron mal. Hipótesis: la mano sobre la caja al momento de capturar, o un reflejo. No se resolvió.
+
+### Próximos pasos
+
+- Fijar la cámara de forma definitiva y repetir la verificación de las zonas.
+- Mejorar la robustez de la lectura: casos con caracteres redondos, y exigir al menos 2 votos iguales para registrar una patente.
+- Volver a evaluar la espera previa a la captura (entre 0,5 y 1 s).
+- Subir el firmware del ESP32 al repositorio.
+- Mensaje de última voluntad (*Last Will Testament*) para detectar la desconexión del ESP32.
+- Servicio web y tótem de consulta (avance de noviembre).
+
