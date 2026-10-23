@@ -762,3 +762,135 @@ En una segunda corrida sin espera previa, con las cajas movidas a mano, XSO059 y
 - Mensaje de última voluntad (*Last Will Testament*) para detectar la desconexión del ESP32.
 - Servicio web y tótem de consulta (avance de noviembre).
 
+## 23/10/2026
+
+### Devolución del Informe de Avance 1 y soluciones planteadas
+
+Se recibió la devolución del Informe de Avance 1. Se revisó cada observación contra la bitácora y el código, y se registran a continuación las soluciones que se evalúan desde el desarrollo del sistema. Las correcciones de redacción y formato del informe se aplican en el Informe de Avance 2 y no se detallan aca. Por el momento no se modificó el sistema: lo que sigue son propuestas y pruebas planificadas.
+
+### Aclaración: lecturas fallidas del 09/10
+
+El 09/10 se hicieron dos corridas de integración con el ESP32 real, pero el informe presentó solo la primera:
+
+| Corrida | Espera antes de capturar | Distancia cámara-patentes | Resultado | Latencia desde que llega el vehículo |
+|---|:---:|:---:|---|:---:|
+| 1.ª | 1 s | 30 cm | 5 de 5 entradas correctas | ≈ 4,7 s (1,5 s de confirmación + 0,3 s de publicación + ≈ 2,9 s en la Raspberry Pi) |
+| 2.ª | 0 s | ≈ 15-20 cm, sin advertirlo | 5 de 13 entradas con error: 3 sin leer y 2 registradas con una patente incorrecta | ≈ 3,8 s (1,5 + 0,3 + ≈ 2,0 s) |
+
+El informe combinó el resultado de la primera corrida (5 de 5) con la latencia de la segunda (≈ 3,8 s), que corresponden a configuraciones distintas, y omitió las fallas de la segunda. Además, el valor de 3,8 s es una suma de las etapas y no una medición de punta a punta.
+
+**Causa principal de las fallas de la segunda corrida.** Antes de esa corrida se reordenó la maqueta para que las cajas con las patentes quedaran a menos de 10 cm de los sensores, y sin advertirlo la cámara quedó a unos 15-20 cm de las patentes en lugar de los 30 cm con los que se habían calibrado las zonas de cada plaza. Con la calibración desajustada, las zonas dejaron de coincidir con la imagen y se obtuvieron varias lecturas erróneas. Al detectarlo, se reubicó la cámara a 30 cm, se verificó con `verificar_zonas.py` que las zonas volvieran a coincidir sin recalibrar, y las lecturas mejoraron.
+
+En las fallas, XSO059 y BJ741CY se leyeron con una "U" en lugar del 0 o de la C, como si el carácter hubiera perdido su parte superior. **No está confirmado** si esto se debe a la cámara mal ubicada (la patente más cerca, más grande y fuera de la zona calibrada) o a una confusión del motor de OCR que aparece por primera vez. Hay que repetir la prueba con la cámara fija a 30 cm para distinguir ambos casos. Otras hipótesis menores registradas el 09/10 son la mano sobre la caja al momento de la captura y un reflejo.
+
+La revisión del código (`ocr/pipeline.py`) permite separar los dos tipos de error observados:
+
+- **Sin leer:** si la "U" cae en una posición que debe ser número, la lectura no cumple el formato, no suma votos y la plaza queda con patente desconocida. Es el comportamiento esperado.
+- **Registrada con error:** si la "U" cae en una posición que debe ser letra (por ejemplo, `BJ741UY`), la lectura cumple el formato Mercosur. La votación actual registra la lectura válida más repetida aunque tenga un solo voto, por lo que una única lectura incorrecta pero válida se registra sin aviso. Es un error silencioso, que existe con independencia de la causa de la "U".
+
+### Soluciones planteadas
+
+#### 1. Robustez del reconocimiento
+
+- **Anclaje de la cámara.** Fijar la cámara a 30 cm de las patentes, de modo que no se mueva al reordenar la maqueta, y repetir la calibración de las zonas de cada plaza. Es el primer paso, porque la segunda corrida mostró que un cambio de distancia invalida la calibración.
+- **Diagnóstico de la "U".** Repetir la corrida de 13 entradas con la cámara fija a 30 cm y sin espera previa:
+  - Si la "U" desaparece, la causa era la distancia y se resuelve con el anclaje.
+  - Si persiste, es una confusión del motor: se repite con y sin la mano en la escena, con distinta iluminación y con esperas de 0, 0,5 y 1 s antes de capturar, guardando la imagen, el recorte y el texto crudo de cada lectura para ver en qué etapa se pierde la parte superior del carácter.
+- **Mínimo de dos lecturas coincidentes.** Hoy se hacen hasta tres capturas y se corta cuando una patente obtiene dos votos, pero si solo hay una lectura válida se registra igual. Se propone exigir dos lecturas iguales; sin consenso, la plaza se registra como ocupada con patente desconocida, para no registrar una patente incorrecta.
+- **Relectura de plazas con patente desconocida.** Volver a capturar periódicamente las plazas ocupadas sin patente, para completar el registro cuando la lectura inicial falla.
+- **Reemplazo de G por 0.** Fotografiar patentes que contengan 6 para confirmar que el reemplazo no convierte un 6 en 0.
+
+#### 2. Latencia (RNF01)
+
+Se fijará un valor objetivo a partir de lo ya medido (se propone 5 s desde que el vehículo queda detenido hasta su registro, a confirmar) y se medirá de punta a punta, con la configuración definitiva de espera y votación. Como el ESP32 no tiene un reloj sincronizado con la Raspberry Pi, se evalúa que el ESP32 informe cuánto tiempo transcurrió desde la primera lectura de ocupación hasta la publicación, y que la Raspberry Pi mida desde la recepción hasta el registro. Se reportarán la mediana y el peor caso.
+
+#### 3. Alimentación y consumo
+
+Configuración actual: la Raspberry Pi se alimenta con un cargador de celular de 5 V / 3 A; el ESP32, por USB; los HC-SR04, desde el pin VIN del ESP32; y los LED, desde los GPIO. Esto difiere del Plan, que preveía una fuente independiente de 5 V / 5 A.
+
+- **Una sola toma para la demostración:** una zapatilla con los dos cargadores, o un cargador USB de varios puertos.
+- **Fuente MB102:** queda fuera por el momento, porque no se cuenta con un cable de entrada adecuado.
+- **Se descarta** alimentar el ESP32 desde un puerto USB de la Raspberry Pi, ya que contradice el criterio del Plan de no tomar energía desde las placas de desarrollo.
+
+**Medición del consumo del circuito del ESP32.** Se mide con un tester convencional sobre la protoboard: la corriente en serie con la alimentación y la tensión en paralelo.
+
+| Componente | Cómo se mide | Estados a medir |
+|---|---|---|
+| HC-SR04 (cada uno) | Corriente en serie con el cable de VCC que va desde VIN, con la punta en el borne de mA | Midiendo |
+| LED bicolor | Tensión sobre la resistencia de 220 Ω y cálculo de la corriente (I = V / 220 Ω), sin abrir el circuito | Rojo y verde |
+| Tensión de alimentación de los sensores | Tensión entre VIN y GND del ESP32 (ya medida el 09/10: 4,7 a 4,9 V) | Con los dos sensores midiendo y los LED encendidos |
+
+Con los resultados se arma la tabla de consumo de la parte de sensado y señalización, que se compara con la estimación del Plan. Ademas se esta buscando la manera de realizar la medición de consumo y alimentación de la Raspberry PI 3.
+
+#### 4. Arranque con la cámara conectada
+
+Con la cámara conectada, la Raspberry Pi no arranca desde el *pendrive* (ocurrió con la cámara Jieli y con la C270). Una vez arrancada, la cámara se conecta y funciona sin problemas.
+
+**¿Se puede elegir el USB de arranque o un puerto por defecto?** No. Los cuatro puertos dependen de un único concentrador interno, y el cargador de arranque no permite elegir el dispositivo de arranque según el puerto. La documentación del *bootloader* (citada en el hilo de OctoPrint de la tabla siguiente) lo dice explícitamente: «*there is no method for specifying the boot device according to the USB topology*» (no hay forma de especificar el dispositivo de arranque según la topología USB).
+
+**Casos iguales al nuestro.** El problema está documentado con la misma placa y la misma cámara:
+
+| Fuente | Qué describe |
+|---|---|
+| [OctoPrint: *Can't boot from SSD with USB camera connected*](https://community.octoprint.org/t/cant-boot-from-ssd-with-usb-camera-connected/29301) | Raspberry Pi 3 B+ que arranca desde un SSD por USB y no arranca con una Logitech C270 conectada: «*If I plug the camera in after the boot has started [...] it boots fine*» (si conecta la cámara después de iniciado el arranque, arranca bien). Aclara que la fuente es de 6 A, por lo que descarta la alimentación. Lo resolvió con una tarjeta SD que solo contiene el archivo de arranque: «*insert a SD to boot from, containing just the bootcode.bin file*» (insertar una SD que contenga solo el archivo bootcode.bin); la Raspberry Pi arranca desde la SD y carga el sistema desde el SSD. |
+| [OctoPrint: *Octopi wont boot with SD adapter and c270 connected*](https://community.octoprint.org/t/octopi-wont-boot-with-sd-adapter-and-c270-connected/16067) | Otra Raspberry Pi 3 B+ que no arranca con la C270 conectada; otro usuario confirma: «*when the Logitech c270 is connected, it will not boot*» (con la C270 conectada no arranca). El hilo no tiene solución. |
+| [Documentación oficial de Raspberry Pi: modos de arranque](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html) | Describe el arranque USB: por cada puerto se espera un máximo de 2 s (5 s con `program_usb_boot_timeout=1`); los dispositivos que no son de almacenamiento también se enumeran. Presenta el modo *bootcode.bin-only*: una SD en FAT32 con el `bootcode.bin` más reciente, después del cual «*the Raspberry Pi continues booting using USB host mode*» (la Raspberry Pi continúa el arranque por USB). Lo recomienda cuando una Raspberry Pi 3 no arranca desde USB, y permite agregar un archivo `timeout` para extender la espera a 6 s. |
+| [Raspberry Pi: *Pi 3 booting part I: USB mass storage boot*](https://www.raspberrypi.com/news/pi-3-booting-part-i-usb-mass-storage-boot/) | Explica que la espera por defecto es de unos 2 s y que algunos dispositivos no responden a tiempo. |
+
+**Hipótesis** (actualizadas con las fuentes):
+
+1. **Tiempo de enumeración (la más probable):** el arranque USB recorre los puertos y enumera también los dispositivos que no son de almacenamiento, como la cámara. Con la cámara presente, el *pendrive* podría no quedar listo dentro de la espera de unos 2 s. Coincide con los casos de OctoPrint, donde la alimentación estaba descartada.
+2. **Alimentación:** la cámara consume al enumerarse, en el momento de mayor exigencia. Es poco probable, porque en el caso de OctoPrint la falla se repetía con una fuente de 6 A, y porque con la cámara conectada después del arranque la Raspberry Pi funciona sin problemas.
+
+**Soluciones, de menor a mayor costo:**
+
+1. **MicroSD solo con `bootcode.bin` (preferida).** Una tarjeta microSD de cualquier capacidad, formateada en FAT32, con el `bootcode.bin` más reciente (y, si hace falta, un archivo vacío `timeout`). La Raspberry Pi arranca desde la tarjeta, y el sistema operativo y los datos siguen en el *pendrive*, sin reinstalar nada. Es el modo documentado oficialmente y la solución que funcionó en el caso de OctoPrint con la misma placa y cámara.
+2. **Reemplazar el *pendrive* por una microSD de 32 GB**, con el sistema reinstalado según la configuración del 01/10. Así el arranque no depende del USB. Requiere reinstalar; el *pendrive* se conservaría como respaldo.
+3. **`program_usb_boot_timeout=1`** para extender la espera a 5 s. Se descarta por ahora, el cambio se graba en una memoria OTP y es **irreversible**, y no garantiza que la cámara deje de interferir.
+
+Cualquiera de las dos primeras implica una microSD, que debe agregarse a la lista de materiales y declararse como cambio respecto del informe anterior.
+
+#### 5. Hora del sistema sin internet
+
+El *pipeline* espera la sincronización por NTP antes de registrar, porque la Raspberry Pi no tiene reloj con batería. Sin internet, el sistema no registra ningún evento. Tras un corte de energía, el sistema recupera la última hora guardada, por lo que queda atrasado tanto tiempo como estuvo apagado (el 01/10 fueron 2,6 horas).
+
+- **Solución preferida: reloj de tiempo real (RTC) con batería**, por ejemplo un DS3231 conectado por I2C. Se configura la hora una vez y se mantiene sin red. Requiere habilitarlo en `config.txt` y reemplazar en el *pipeline* la espera de NTP por una verificación de que la hora sea válida. Depende de que se compre el módulo.
+- **Solución mínima, sin *hardware* adicional:** dejar de bloquear el registro. Si el reloj no está sincronizado, el evento se registra igual con una marca de "hora no confiable" y con el tiempo transcurrido desde el arranque del sistema (que no depende del reloj). Si más adelante el reloj se sincroniza, las horas marcadas se pueden corregir a partir de ese tiempo transcurrido. Mientras tanto, el orden de los eventos y la asociación patente-plaza siguen siendo correctos, que es lo que necesita la consulta del tótem.
+- **Para la demostración:** sin RTC ni internet, ajustar la hora de la Raspberry Pi desde la PC por SSH al encenderla.
+
+#### 6. Red de la maqueta y acceso al tótem
+
+Hoy el ESP32 y la Raspberry Pi se comunican a través del punto de acceso de un celular, que además le da internet a la Raspberry Pi para sincronizar la hora. Con el RTC o con la solución mínima del punto 5, esa dependencia desaparece y se evalúa que la Raspberry Pi levante su propia red WiFi en 2,4 GHz, a la que se conecte el ESP32. De este modo el celular deja de formar parte del sistema. Como contrapartida, la Raspberry Pi queda sin internet mientras funciona como punto de acceso, por lo que el mantenimiento requiere un cable Ethernet o conectar la PC a esa red. Si no se implementa, el celular debe declararse como solución provisoria.
+
+**Consulta al docente: acceso al tótem.** Si la Raspberry Pi levanta su propia red y queda sin internet, el servidor web que corre en ella solo es accesible desde los equipos conectados a esa red local. Esto implica una restricción del sistema: la consulta se puede hacer únicamente dentro del alcance de la red WiFi de la Raspberry Pi, y no desde cualquier celular en cualquier lugar. Antes de definirlo, se consulta al docente cómo prefiere que se resuelva.
+
+1. **Tótem fijo en la red local:** una pantalla del estacionamiento (por ejemplo, una tablet o un celular) conectada a la red de la Raspberry Pi muestra la página de consulta. Mostrarla en la propia Raspberry Pi por HDMI no es conveniente: el sistema instalado no tiene entorno gráfico y un navegador ocuparía buena parte de la memoria que necesita el OCR.
+2. **Celular del conductor conectado a la red de la Raspberry Pi:** el conductor se conecta a la red WiFi del sistema (por ejemplo, "ParkFinder") y abre la página, ayudado por un código QR impreso con la dirección de la Raspberry Pi o por un portal cautivo que la abre automáticamente. No requiere internet, pero obliga al conductor a cambiar de red, y algunos celulares avisan que la red no tiene internet.
+3. **Consulta desde cualquier lugar:** requiere que la Raspberry Pi tenga salida a internet (por Ethernet o a través de un *router* de la red del lugar) y publicar el servicio.
+
+Preguntas para el docente:
+
+¿Es aceptable que la consulta esté restringida a la red local del sistema, ya sea con un tótem fijo (alternativa 1) o con el celular del conductor conectado a esa red (alternativa 2)?¿O se espera que la consulta pueda hacerse desde cualquier celular con internet (alternativa 3)?
+
+#### 7. Consistencia entre el LED y el registro (RNF03)
+
+Como el LED lo maneja el ESP32 según su sensor, la señalización y el registro pueden diferir: una plaza en rojo sin estadía registrada si falla la lectura, o un vehículo que entra y sale mientras el ESP32 está desconectado y nunca se registra. Se mantiene la decisión del LED local, porque responde sin depender de la red, y se plantea:
+
+- Incorporar el mensaje de última voluntad (*Last Will Testament*) para detectar la desconexión del ESP32.
+- Usar la relectura de plazas con patente desconocida (punto 1).
+- Definir y documentar qué garantiza el sistema y qué no.
+
+#### 8. Escalabilidad
+
+Con la cámara a 30 cm se cubren unos 28 cm de ancho, es decir, dos plazas. Escalar requiere más cámaras u otra óptica, y la arquitectura actual asume una sola cámara con una única cola de eventos. No se va a resolver y quedará registrada como limitación conocida del sistema.
+
+### Próximos pasos
+
+Ordenados por dependencia:
+
+1. Conseguir una microSD para probar el arranque con `bootcode.bin` y, si se decide, el módulo RTC.
+2. Prueba de arranque con la cámara conectada usando la microSD, y medición con el tester del consumo de los sensores y los LED en la protoboard.
+3. Solución mínima de la hora (registro con hora no confiable) o instalación del RTC, prueba de la red propia de la Raspberry Pi con el ESP32.
+4. Robustez del reconocimiento: anclar la cámara a 30 cm, repetir la corrida de 13 entradas para diagnosticar la "U", mínimo de dos lecturas coincidentes y espera definitiva.
+5. En paralelo, servicio web y tótem de consulta, que no dependen del *hardware*.
+6. Medición de la latencia de punta a punta y prueba de consistencia. *Last Will Testament* y firmware del ESP32 en el repositorio.
