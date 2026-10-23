@@ -766,7 +766,7 @@ En una segunda corrida sin espera previa, con las cajas movidas a mano, XSO059 y
 
 ### Devolución del Informe de Avance 1 y soluciones planteadas
 
-Se recibió la devolución del Informe de Avance 1. Se revisó cada observación contra la bitácora y el código, y se registran a continuación las soluciones que se evalúan desde el desarrollo del sistema. Las correcciones de redacción y formato del informe se aplican en el Informe de Avance 2 y no se detallan aca. Por el momento no se modificó el sistema: lo que sigue son propuestas y pruebas planificadas.
+Se recibió la devolución del Informe de Avance 1. Se revisó cada observación contra la bitácora y el código, y se registran a continuación las soluciones que se evalúan desde el desarrollo del sistema. Las correcciones de redacción y formato del informe se aplican en el Informe de Avance 2 y no se detallan acá. Por el momento no se modificó el sistema: lo que sigue son propuestas y pruebas planificadas.
 
 ### Aclaración: lecturas fallidas del 09/10
 
@@ -820,7 +820,7 @@ Configuración actual: la Raspberry Pi se alimenta con un cargador de celular de
 | LED bicolor | Tensión sobre la resistencia de 220 Ω y cálculo de la corriente (I = V / 220 Ω), sin abrir el circuito | Rojo y verde |
 | Tensión de alimentación de los sensores | Tensión entre VIN y GND del ESP32 (ya medida el 09/10: 4,7 a 4,9 V) | Con los dos sensores midiendo y los LED encendidos |
 
-Con los resultados se arma la tabla de consumo de la parte de sensado y señalización, que se compara con la estimación del Plan. Ademas se esta buscando la manera de realizar la medición de consumo y alimentación de la Raspberry PI 3.
+Con los resultados se arma la tabla de consumo de la parte de sensado y señalización, que se compara con la estimación del Plan. Además se está buscando la manera de realizar la medición de consumo y alimentación de la Raspberry Pi 3.
 
 #### 4. Arranque con la cámara conectada
 
@@ -870,7 +870,7 @@ Hoy el ESP32 y la Raspberry Pi se comunican a través del punto de acceso de un 
 
 Preguntas para el docente:
 
-¿Es aceptable que la consulta esté restringida a la red local del sistema, ya sea con un tótem fijo (alternativa 1) o con el celular del conductor conectado a esa red (alternativa 2)?¿O se espera que la consulta pueda hacerse desde cualquier celular con internet (alternativa 3)?
+¿Es aceptable que la consulta esté restringida a la red local del sistema, ya sea con un tótem fijo (alternativa 1) o con el celular del conductor conectado a esa red (alternativa 2)? ¿O se espera que la consulta pueda hacerse desde cualquier celular con internet (alternativa 3)?
 
 #### 7. Consistencia entre el LED y el registro (RNF03)
 
