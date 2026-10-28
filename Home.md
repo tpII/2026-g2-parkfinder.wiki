@@ -894,3 +894,79 @@ Ordenados por dependencia:
 4. Robustez del reconocimiento: anclar la cámara a 30 cm, repetir la corrida de 13 entradas para diagnosticar la "U", mínimo de dos lecturas coincidentes y espera definitiva.
 5. En paralelo, servicio web y tótem de consulta, que no dependen del *hardware*.
 6. Medición de la latencia de punta a punta y prueba de consistencia. *Last Will Testament* y firmware del ESP32 en el repositorio.
+
+## 28/10/2026
+
+### RTC DS3231, microSD de arranque y red propia
+
+Se trabajo sobre los puntos 4, 5 y 6 de la entrada del 23/10: el arranque con la cámara conectada, la hora del sistema sin internet y la red de la maqueta. Se implementó y probó el RTC, se prepararon los archivos de la microSD de arranque y se recibió la respuesta del docente sobre la red propia.
+
+### Hora sin internet: RTC DS3231
+
+Se adquirió un módulo RTC DS3231 con memoria EEPROM 24C32 y se conectó al conector de GPIO de la Raspberry Pi por I2C, alimentado con 3,3 V:
+
+| Módulo | Raspberry Pi |
+|---|---|
+| VCC | Pin 1 (3,3 V) |
+| GND | Pin 6 (GND) |
+| SDA | Pin 3 (GPIO 2) |
+| SCL | Pin 5 (GPIO 3) |
+
+No se alimenta con 5 V por dos motivos: el módulo trae un circuito que carga la pila desde VCC, que con 5 V puede dañar una pila CR2032 no recargable, y las líneas I2C quedarían a 5 V, mientras que los GPIO de la Raspberry Pi admiten 3,3 V. La EEPROM no se utiliza.
+
+**Cambios en el código:**
+
+- **`ocr/pipeline.py`:** antes, el *pipeline* solo registraba si el reloj estaba sincronizado por NTP. Ahora también acepta la hora si el reloj del sistema coincide con el del RTC, con una fecha posterior a 2026 y una diferencia de hasta 60 s. Si ninguna de las dos condiciones se cumple, sigue sin registrar, para no guardar estadías con una hora falsa.
+- **`despliegue/hora_rtc.sh`:** se ejecuta antes de cada inicio del servicio. Si NTP ya sincronizó, guarda esa hora en el RTC, que así se corrige cada vez que la Raspberry Pi tiene internet. Si no, carga en el sistema la hora del RTC.
+- **`despliegue/parkfinder.service`:** ejecuta `hora_rtc.sh` antes de iniciar el suscriptor.
+
+**Configuración en la Raspberry Pi**, con conexión a internet:
+
+1. Se instaló `i2c-tools` (`hwclock`, del paquete `util-linux-extra`).
+2. Se habilitó I2C y se agregó el *driver* del RTC al final de `/boot/firmware/config.txt`, en la sección `[all]`: `dtoverlay=i2c-rtc,ds3231`.
+3. Después de reiniciar, `i2cdetect` mostró el RTC en la dirección 0x68 (tomada por el *driver*) y la EEPROM en 0x57, y el sistema lo registró como `/dev/rtc0`. La primera lectura dio error, como se esperaba en un RTC que nunca se había puesto en hora.
+
+**Puesta en hora.** El primer intento de guardar la hora en el RTC se hizo apenas reiniciada la Raspberry Pi, cuando NTP todavía no había sincronizado: la hora del sistema venía de `fake-hwclock` (la última guardada) y NTP la corrigió después en 39 s. Se volvió a guardar una vez sincronizado, y el RTC quedó coincidiendo al segundo con el sistema. Por eso `hora_rtc.sh` solo escribe el RTC cuando NTP ya sincronizó.
+
+Se copió a la Raspberry Pi el código nuevo y se instaló el servicio, que queda **deshabilitado** hasta resolver el arranque con la cámara conectada.
+
+**Pruebas:**
+
+| Prueba | Resultado |
+|---|---|
+| Lógica nueva en la PC, simulando la lectura del RTC | Con el RTC en hora se acepta; con 2 horas de diferencia, con un RTC sin pila (que vuelve al año 2000) o sin RTC, se rechaza. |
+| NTP desactivado y hora del sistema atrasada 2 horas a propósito | El *pipeline* rechaza la hora (ni NTP ni RTC). Al ejecutar `hora_rtc.sh`, la hora se carga desde el RTC, coincide con la de la PC y el *pipeline* la acepta. |
+| Reinicio con NTP desactivado | El propio kernel de Linux carga la hora del RTC a los 11 s del arranque y la hora coincide con la de la PC. No hace falta internet ni el servicio. |
+| Apagado durante unos 10 minutos sin alimentación, y encendido | `fake-hwclock` cargó la hora del apagado (10 minutos atrasada) y a los 10,8 s el RTC la corrigió. Cuando NTP sincronizó, solo tuvo que ajustar 0,12 s. |
+
+Las pruebas mostraron que el kernel carga la hora desde el RTC en cada arranque. `hora_rtc.sh` queda para actualizar el RTC cuando hay internet y como respaldo antes de cada inicio del servicio.
+
+**Funcionamiento sin internet.** Con la red propia, NTP no va a sincronizar y el RTC no se va a corregir solo. El DS3231 tiene compensación de temperatura y, según su hoja de datos, se desvía unos ±2 ppm, es decir, alrededor de un minuto por año, lo que no afecta el registro de estadías. Para corregirlo basta con conectar la Raspberry Pi a internet cada tanto y ejecutar `sudo hwclock -w`.
+
+### Arranque con la cámara conectada: microSD con `bootcode.bin`
+
+Se dejaron listos en la PC los dos archivos que irán en la microSD (4 u 8 GB, SanDisk, a confirmar), formateada en FAT32:
+
+- `bootcode.bin`, copiado de la partición de arranque del *pendrive* (`/boot/firmware`) sin descargarlo, y verificado como idéntico al original. Corresponde al *firmware* de septiembre de 2026.
+- `timeout`, un archivo vacío que extiende a 6 s la espera del *pendrive* durante el arranque.
+
+El sistema operativo, el código y la base de datos siguen en el *pendrive*, por lo que no hay que migrar ni reinstalar nada. La prueba consistirá en 5 arranques en frío con la cámara conectada. Si falla, la alternativa es copiar a la tarjeta la partición de arranque completa, de modo que el arranque no dependa del USB hasta que Linux esté en funcionamiento.
+
+### Red propia: respuesta del docente
+
+El docente respondió la consulta de la entrada del 23/10 sobre el acceso al tótem:
+
+- Que la consulta funcione **solo dentro de la red de la Raspberry Pi** es adecuado: coincide con lo planteado en el Plan, un tótem en el estacionamiento y todo local. La consulta desde cualquier lugar no hace falta; se puede mencionar como trabajo a futuro.
+- Se adopta la **alternativa 1**: una *tablet* o un celular conectado a la red de la Raspberry Pi, que muestra la página de consulta y funciona como tótem. Si sobra tiempo, se puede agregar un código QR impreso para que el conductor acceda desde su celular. Se descarta el portal cautivo.
+- Aunque la Raspberry Pi genere su propia red WiFi, el puerto Ethernet queda libre: si hace falta internet para instalar o actualizar algo, se conecta un cable.
+- Se debe dejar escrito como **restricción del sistema** y, en el próximo informe, como **cambio** respecto de lo anterior: se elimina el punto de acceso del celular.
+
+**Restricción del sistema:** el tótem y la consulta por patente solo funcionan dentro de la red WiFi que genera la Raspberry Pi. La Raspberry Pi no tiene acceso a internet durante el funcionamiento; la hora la mantiene el RTC.
+
+La red propia se aplicará **al final**, una vez implementado el resto (microSD de arranque, servicio web y tótem), para que la Raspberry Pi conserve el acceso a internet mientras haya que instalar paquetes o modificar el código.
+
+### Próximos pasos
+
+1. Preparar la microSD y hacer las 5 pruebas de arranque con la cámara conectada. Si funciona, habilitar el servicio para que arranque al encender.
+2. Servicio web y página del tótem.
+3. Al final, aplicar la red propia de la Raspberry Pi, actualizar el ESP32 para que se conecte a ella y repetir la prueba de integración. Usar el puerto Ethernet cuando haga falta internet.
