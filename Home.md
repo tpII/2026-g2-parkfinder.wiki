@@ -1011,9 +1011,9 @@ La patente se acepta con espacios, guiones o minúsculas y se valida con las mis
     <th>Patente no encontrada</th>
   </tr>
   <tr>
-    <td><img width="240" alt="Pantalla de búsqueda" src="<img width="1080" height="2400" alt="ParkFinder_1_inicio" src="https://github.com/user-attachments/assets/8780a4f5-a84b-4143-8eb1-3dd766c2cca9" />" /></td>
-    <td><img width="240" alt="Pantalla de resultado" src="<img width="1080" height="2400" alt="ParkFinder_2_auto_encontrado" src="https://github.com/user-attachments/assets/7be5eb55-c3d0-40b8-a6ed-d07cff16b4d6" />" /></td>
-    <td><img width="240" alt="Patente no encontrada" src="<img width="1080" height="2400" alt="ParkFinder_3_patente_no_encontrada" src="https://github.com/user-attachments/assets/77229e9a-f9e3-42a8-8f5e-41192cb70d6e" />" /></td>
+    <td><img width="240" alt="Pantalla de búsqueda" src="https://github.com/user-attachments/assets/8780a4f5-a84b-4143-8eb1-3dd766c2cca9" /></td>
+    <td><img width="240" alt="Pantalla de resultado" src="https://github.com/user-attachments/assets/7be5eb55-c3d0-40b8-a6ed-d07cff16b4d6" /></td>
+    <td><img width="240" alt="Patente no encontrada" src="https://github.com/user-attachments/assets/77229e9a-f9e3-42a8-8f5e-41192cb70d6e" /></td>
   </tr>
 </table>
 
