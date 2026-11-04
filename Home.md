@@ -1004,6 +1004,7 @@ La patente se acepta con espacios, guiones o minúsculas y se valida con las mis
 
 **Figura 1.** Pantallas de la página del tótem, vistas en un celular.
 
+<div align="center">
 <table>
   <tr>
     <th>Búsqueda</th>
@@ -1011,11 +1012,12 @@ La patente se acepta con espacios, guiones o minúsculas y se valida con las mis
     <th>Patente no encontrada</th>
   </tr>
   <tr>
-    <td><img width="240" alt="Pantalla de búsqueda" src="https://github.com/user-attachments/assets/8780a4f5-a84b-4143-8eb1-3dd766c2cca9" /></td>
-    <td><img width="240" alt="Pantalla de resultado" src="https://github.com/user-attachments/assets/7be5eb55-c3d0-40b8-a6ed-d07cff16b4d6" /></td>
-    <td><img width="240" alt="Patente no encontrada" src="https://github.com/user-attachments/assets/77229e9a-f9e3-42a8-8f5e-41192cb70d6e" /></td>
+    <td><img width="200" alt="Pantalla de búsqueda" src="https://github.com/user-attachments/assets/8780a4f5-a84b-4143-8eb1-3dd766c2cca9" /></td>
+    <td><img width="200" alt="Pantalla de resultado" src="https://github.com/user-attachments/assets/7be5eb55-c3d0-40b8-a6ed-d07cff16b4d6" /></td>
+    <td><img width="200" alt="Patente no encontrada" src="https://github.com/user-attachments/assets/77229e9a-f9e3-42a8-8f5e-41192cb70d6e" /></td>
   </tr>
 </table>
+</div>
 
 Los mensajes de error (patente no encontrada, formato inválido o sistema sin respuesta) se borran solos a los 12 s, o antes si cambia el estado de alguna plaza, porque el mensaje puede haber quedado desactualizado. Si alguien escribe una patente y se va sin buscar, el campo se borra a los 45 s, para que el siguiente usuario no la vea.
 
