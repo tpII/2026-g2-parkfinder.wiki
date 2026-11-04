@@ -1002,6 +1002,21 @@ La patente se acepta con espacios, guiones o minúsculas y se valida con las mis
 - **Búsqueda:** un campo con forma de patente Mercosur, que ordena los caracteres mientras se escribe (`ab123cd` se ve como `AB 123 CD`), y un plano de la maqueta con las plazas. Cada plaza muestra si está libre u ocupada con un punto verde o rojo, igual que el LED físico de la plaza, y un resumen como "1 de 2 plazas libres". El plano se actualiza cada 5 s.
 - **Resultado:** el número de plaza en grande, el lado respecto de la entrada, la patente y la hora de ingreso. En el plano, la plaza del usuario se resalta en azul y se dibuja un recorrido punteado desde la entrada. La pantalla vuelve sola a la búsqueda a los 30 s, con una barra que muestra el tiempo restante.
 
+**Figura 1.** Pantallas de la página del tótem, vistas en un celular.
+
+<table>
+  <tr>
+    <th>Búsqueda</th>
+    <th>Resultado</th>
+    <th>Patente no encontrada</th>
+  </tr>
+  <tr>
+    <td><img width="240" alt="Pantalla de búsqueda" src="<img width="1080" height="2400" alt="ParkFinder_1_inicio" src="https://github.com/user-attachments/assets/8780a4f5-a84b-4143-8eb1-3dd766c2cca9" />" /></td>
+    <td><img width="240" alt="Pantalla de resultado" src="<img width="1080" height="2400" alt="ParkFinder_2_auto_encontrado" src="https://github.com/user-attachments/assets/7be5eb55-c3d0-40b8-a6ed-d07cff16b4d6" />" /></td>
+    <td><img width="240" alt="Patente no encontrada" src="<img width="1080" height="2400" alt="ParkFinder_3_patente_no_encontrada" src="https://github.com/user-attachments/assets/77229e9a-f9e3-42a8-8f5e-41192cb70d6e" />" /></td>
+  </tr>
+</table>
+
 Los mensajes de error (patente no encontrada, formato inválido o sistema sin respuesta) se borran solos a los 12 s, o antes si cambia el estado de alguna plaza, porque el mensaje puede haber quedado desactualizado. Si alguien escribe una patente y se va sin buscar, el campo se borra a los 45 s, para que el siguiente usuario no la vea.
 
 **Pruebas.** Se escribieron 9 pruebas automáticas de la API con una base temporal: patente encontrada, escrita con espacios y minúsculas, estadía cerrada, formato inválido, plaza sin leer, estado sin patentes, base inexistente y página. Pasan todas en la PC y en la Raspberry Pi. Se probó la página en tamaño de escritorio, tablet y celular.
