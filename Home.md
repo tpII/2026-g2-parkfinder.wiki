@@ -970,3 +970,51 @@ La red propia se aplicará **al final**, una vez implementado el resto (microSD 
 1. Preparar la microSD y hacer las 5 pruebas de arranque con la cámara conectada. Si funciona, habilitar el servicio para que arranque al encender.
 2. Servicio web y página del tótem.
 3. Al final, aplicar la red propia de la Raspberry Pi, actualizar el ESP32 para que se conecte a ella y repetir la prueba de integración. Usar el puerto Ethernet cuando haga falta internet.
+
+## 04/11/2026
+
+### Avance sobre los próximos pasos de la entrada anterior
+
+Se completaron los dos primeros puntos pendientes: el arranque de la Raspberry Pi con la cámara conectada y el servicio web con la página del tótem. El tercero, la red propia de la Raspberry Pi, queda para más adelante.
+
+### 1. Arranque con la cámara conectada
+
+Se preparó la microSD, formateada en FAT32, con dos archivos: `bootcode.bin`, copiado de la partición de arranque del *pendrive*, y `timeout`, un archivo vacío que extiende la espera del *pendrive* durante el arranque. El sistema operativo, el código y la base de datos siguen en el *pendrive*.
+
+Se hicieron 3 arranques en frío con la cámara C270 conectada y los 3 fueron correctos. Los arranques del 03/11 y del 04/11, con cámara, *pendrive*, microSD, RTC y ESP32 conectados, también fueron correctos: en total, **5 de 5**. Por eso se habilitó el servicio `parkfinder`, que ahora arranca solo al encender la Raspberry Pi. En cada arranque se comprobó además que el RTC carga la hora y que no hay bajas de tensión (`throttled=0x0`).
+
+### 2. Servicio web y página del tótem
+
+Se desarrolló el servicio web que consulta el conductor desde el tótem para saber en qué plaza dejó su vehículo (RF06).
+
+**Servidor.** Se utilizó Flask para la aplicación y *waitress* como servidor, que es el que recomienda Flask para uso real, en lugar de su servidor de desarrollo. Atiende en el puerto 80, así el usuario escribe la dirección sin número de puerto. Corre como un servicio de *systemd* aparte del OCR (`parkfinder-web`), con el usuario `g2` y permiso solo para usar el puerto 80, sin ejecutarse como *root*. Si la cámara o el OCR fallan, el tótem sigue respondiendo con lo que ya está registrado. Lee la base SQLite que escribe el suscriptor en modo de solo lectura, por lo que no interfiere con el registro de estadías.
+
+| Ruta | Qué devuelve |
+|---|---|
+| `GET /` | Página del tótem |
+| `GET /api/patente/<patente>` | Plaza, lado y hora de ingreso de la estadía abierta de esa patente. Si no se encuentra, indica las plazas ocupadas cuya patente no se pudo leer, porque el vehículo puede estar en alguna de ellas. Si el formato no es válido, responde con error. |
+| `GET /api/estado` | Si cada plaza está libre u ocupada. No incluye patentes: el tótem es de uso público y no debe mostrar qué vehículo está en cada plaza. |
+
+La patente se acepta con espacios, guiones o minúsculas y se valida con las mismas reglas que el OCR (formato viejo `ABC 123` y Mercosur `AB 123 CD`).
+
+**Página.** La página no usa bibliotecas externas ni servicios de internet: las fuentes (Overpass, con licencia libre SIL OFL) se sirven desde la propia Raspberry Pi, porque con la red propia no va a haber internet. Se adapta a celular, tablet y notebook. Tiene dos pantallas:
+
+- **Búsqueda:** un campo con forma de patente Mercosur, que ordena los caracteres mientras se escribe (`ab123cd` se ve como `AB 123 CD`), y un plano de la maqueta con las plazas. Cada plaza muestra si está libre u ocupada con un punto verde o rojo, igual que el LED físico de la plaza, y un resumen como "1 de 2 plazas libres". El plano se actualiza cada 5 s.
+- **Resultado:** el número de plaza en grande, el lado respecto de la entrada, la patente y la hora de ingreso. En el plano, la plaza del usuario se resalta en azul y se dibuja un recorrido punteado desde la entrada. La pantalla vuelve sola a la búsqueda a los 30 s, con una barra que muestra el tiempo restante.
+
+Los mensajes de error (patente no encontrada, formato inválido o sistema sin respuesta) se borran solos a los 12 s, o antes si cambia el estado de alguna plaza, porque el mensaje puede haber quedado desactualizado. Si alguien escribe una patente y se va sin buscar, el campo se borra a los 45 s, para que el siguiente usuario no la vea.
+
+**Pruebas.** Se escribieron 9 pruebas automáticas de la API con una base temporal: patente encontrada, escrita con espacios y minúsculas, estadía cerrada, formato inválido, plaza sin leer, estado sin patentes, base inexistente y página. Pasan todas en la PC y en la Raspberry Pi. Se probó la página en tamaño de escritorio, tablet y celular.
+
+**Prueba con la maqueta.** Con la base vacía y las dos plazas libres, se ubicaron dos patentes en la maqueta. El sistema leyó BJ741CY en la plaza 1 y XSO059 en la plaza 2, con 2 de 2 lecturas coincidentes en cada una, y las dos se encontraron desde el tótem en un celular conectado a la misma red, en `http://parkfinder.local`. Entre el aviso del ESP32 y el registro de la patente pasaron unos 3 s.
+
+### 3. Red propia de la Raspberry Pi
+
+Este punto queda pendiente. Al pasar la Raspberry Pi a su propia red WiFi, deja de tener internet por WiFi, y según lo acordado con el docente el acceso a internet se haría por el puerto Ethernet. Por ahora no se cuenta con un cable Ethernet, y mientras el prototipo se siga ajustando es necesario tener internet para resolver lo que pueda surgir: instalar o actualizar paquetes, sincronizar la hora por NTP para corregir el RTC o copiar correcciones del código. Por eso, por el momento, la Raspberry Pi y el ESP32 siguen conectados a la red WiFi de la casa o al *hotspot* del celular, y la red propia se aplicará al final, cuando el prototipo esté cerrado y se consiga el cable. Para facilitar ese cambio, el ESP32 ya acepta dos redes WiFi y se conecta a la que esté disponible, de modo que se podrá agregar la red de la Raspberry Pi sin quitar las actuales.
+
+### Próximos pasos
+
+1. Hacer más pruebas con distintas patentes en cada plaza, para medir la tasa de lectura y el tiempo entre el aviso y el registro.
+2. Colocar una pared en la maqueta detrás de las plazas, para que la cámara no vea la protoboard ni los cables.
+3. Conseguir un cable Ethernet y aplicar la red propia de la Raspberry Pi, con la prueba de integración completa.
+
