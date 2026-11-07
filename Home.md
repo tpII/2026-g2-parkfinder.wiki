@@ -1033,3 +1033,192 @@ Este punto queda pendiente. Al pasar la Raspberry Pi a su propia red WiFi, deja 
 2. Colocar una pared en la maqueta detrás de las plazas, para que la cámara no vea la protoboard ni los cables.
 3. Conseguir un cable Ethernet y aplicar la red propia de la Raspberry Pi, con la prueba de integración completa.
 
+## 07/11/2026
+
+### Robustez, latencia, consistencia y consumo
+
+Esta entrada reúne el trabajo del 05/11 al 07/11:
+
+- tres mejoras de robustez y consistencia planteadas en la entrada del 23/10: mínimo de dos lecturas coincidentes, relectura de plazas sin patente y aviso de desconexión del ESP32;
+- ajustes de la captura;
+- la medición de la latencia de punta a punta, con la que se fijó el objetivo de RNF01;
+- dos mejoras sobre la reconexión del ESP32;
+- la medición del consumo del circuito del ESP32.
+
+### 1. Mínimo de dos lecturas coincidentes
+
+**Antes:** el *pipeline* hacía hasta tres capturas por evento y registraba la lectura válida más repetida, aunque tuviera un solo voto. Una lectura incorrecta pero con formato válido se registraba sin aviso: un error silencioso. Es lo que pasó en la segunda corrida del 09/10, con `BJ741UY` en lugar de `BJ741CY`.
+
+**Ahora:** la patente se registra solo si **al menos dos capturas leen lo mismo**. Si no hay consenso, la plaza queda ocupada con la patente sin leer, y el tótem avisa que el vehículo buscado puede estar en esa plaza. Además, se deja de capturar en cuanto ninguna lectura puede llegar a dos votos con las capturas que faltan, por ejemplo si las dos primeras no encuentran patente. Eso ahorra una lectura de OCR. El mínimo se puede configurar (`--votos-minimos`).
+
+**Prueba en la maqueta:** con una patente alterada a propósito, las dos capturas leyeron `3741`. Como no cumple ningún formato, no sumó votos: la plaza quedó ocupada con la patente sin leer y no se registró una patente falsa.
+
+**Requerimientos:** RF03 y RNF02. Es preferible una plaza "sin leer" a una asociación patente-plaza equivocada.
+
+### 2. Relectura de plazas con patente sin leer
+
+**Antes:** si la lectura fallaba, la plaza quedaba sin patente hasta que el vehículo se iba. Puede fallar por una mano que tapa la patente, un reflejo o lecturas sin consenso.
+
+**Ahora:** el servicio vuelve a leer esa plaza **cada 10 s, hasta 6 veces** (un minuto), siempre que no haya avisos del ESP32 esperando, que tienen prioridad.
+
+- Si la lee, completa la estadía abierta **conservando la hora de ingreso original**.
+- Si la plaza se libera, deja de releer.
+- Al reiniciar el servicio, también se releen las plazas que habían quedado sin patente.
+- Las lecturas que completan una estadía quedan marcadas en la base.
+
+**Prueba en la maqueta:** MPT236 se leyó primero como `MPT23`, sin formato válido, y quedó sin leer. A los 12 s, la relectura la registró con 2 de 2 lecturas.
+
+**Requerimientos:** RNF02 y RNF03.
+
+### 3. Aviso de desconexión del ESP32 (*Last Will Testament*)
+
+**Antes:** si el ESP32 perdía la conexión, la Raspberry Pi no se enteraba, y el tótem seguía mostrando el último estado conocido como si estuviera al día.
+
+**Ahora:**
+
+- **ESP32:** al conectarse al *broker* publica `conectado` en el tópico `parkfinder/esp32/estado`. Además, registra `desconectado` como mensaje de última voluntad: el *broker* lo publica si el ESP32 deja de responder. Los dos son retenidos y con QoS 1.
+- **Raspberry Pi:** el suscriptor escucha ese tópico y guarda cada cambio en la tabla `conexion_sensado` de la base.
+- **Tótem:** `/api/estado` informa si los sensores están conectados, y la página muestra un aviso rojo: "Los sensores de las plazas están desconectados: el estado que se muestra puede no estar actualizado".
+
+**Prueba en la maqueta:** al desenchufar el ESP32, el *broker* detectó la desconexión a los 15 s (el *keepalive* es de 10 s) y el tótem mostró el aviso. Al volver a enchufarlo, se reconectó, el aviso desapareció y se actualizó la plaza que se había liberado mientras estaba desconectado.
+
+**Requerimiento:** RNF03. El sistema ahora sabe cuándo el estado de las plazas puede no estar al día. **Lo que no garantiza:** si un vehículo entra y sale mientras el ESP32 está desconectado, ese ingreso no queda registrado, porque al reconectarse solo se envía el estado actual de cada plaza.
+
+### 4. Ajustes de la captura
+
+Durante las pruebas con la maqueta del 03/11 y el 04/11 se hicieron tres ajustes:
+
+- **Resolución de la cámara.** Las zonas de las plazas se calibraron con imágenes de 1280 × 960, pero el suscriptor abría la cámara a 1280 × 720. A esa resolución, la C270 recorta la imagen en lugar de escalarla, por lo que las zonas quedaban corridas respecto de la patente. Ahora la cámara se abre a la resolución de calibración, que se lee de `config/plazas.json`.
+- **Espera antes de capturar.** El 09/10 se había bajado a 0 s, porque el ESP32 ya confirma 1,5 s con el vehículo quieto. En la maqueta, la mano que acomoda la caja puede seguir tapando la patente en la primera captura, así que se volvió a 1 s.
+- **Zona de la plaza 2.** La cámara veía la *protoboard* y los cables entre las cajas, y la lectura de la plaza 2 quedaba al borde de su zona. Mientras se coloca una pared detrás de las plazas, se achicó provisoriamente esa zona en la Raspberry Pi.
+
+**Requerimientos:** RF01 y RF03.
+
+### 5. Actualización de la página del tótem
+
+Durante una prueba, el celular siguió mostrando la versión anterior de la página, que no tenía el aviso, porque el navegador la había guardado. Ahora el servidor indica que la página y sus archivos se revisen en cada carga: si no cambiaron, responde "sin cambios" y no los reenvía.
+
+### 6. Medición de la latencia de punta a punta (RNF01)
+
+Hasta ahora la latencia se estimaba sumando etapas. Se agregó el código para medirla en cada entrada. El ESP32 y la Raspberry Pi no tienen relojes sincronizados, así que cada uno mide su tramo:
+
+- **ESP32:** el aviso de cada plaza lleva, después del estado, los milisegundos transcurridos desde la primera lectura del sensor que indicó el cambio hasta la publicación, por ejemplo `ocupada 1608`. El tramo incluye la confirmación de 1,5 s, y el LED cambia al final.
+- **Raspberry Pi:** mide desde que recibe el aviso hasta que registra la patente, con la espera de 1 s, las capturas y el OCR.
+- **Base de datos:** las dos cifras se guardan con cada lectura, en las columnas `t_deteccion_ms` y `t_aviso_ms` de la tabla `lecturas`. Además, cada estadía apunta a la lectura de su ingreso y, si la patente se completó después, a la relectura (`relectura_id`).
+- **`banco_pruebas/resumen_corrida.py`:** a partir de la base, arma la tabla de cada entrada y calcula la mediana, el mínimo y el peor caso de cada tramo.
+
+La Raspberry Pi sigue aceptando el aviso sin el número.
+
+El tránsito del aviso por la red no se puede medir con este método. Se estimó con 20 mensajes de eco (*ping*) desde la Raspberry Pi al ESP32: 86 ms de ida y vuelta en promedio y 151 ms como máximo, es decir, menos de 0,1 s en un sentido.
+
+### 7. Corrida sobre la maqueta
+
+Se hicieron 36 entradas, rotando las cuatro patentes de prueba (BJ741CY, XSO059, RE483UK y MPT236) en las dos plazas. En la primera parte se ocupó una plaza por vez. En la segunda, muchas veces se ocupó una plaza mientras la otra todavía se estaba leyendo.
+
+**Lecturas:**
+
+| Resultado de la entrada | Plaza 1 | Plaza 2 | Total |
+|---|:---:|:---:|:---:|
+| Correcta en la primera lectura | 14 | 17 | 31 (86,1 %) |
+| Correcta tras la relectura | 1 | 0 | 1 (2,8 %) |
+| Sin leer al final de las relecturas | 2 | 0 | 2 (5,6 %) |
+| Patente incorrecta registrada | 2 | 0 | 2 (5,6 %) |
+| **Total** | **19** | **17** | **36** |
+
+Las 4 fallas fueron de la plaza 1:
+
+| Patente | Lecturas | Resultado |
+|---|---|---|
+| BJ741CY | `BI741CV`, `BI741CV` | Registrada con una patente incorrecta |
+| RE483UK | `LRE483UK`, `LRE483UK` | Sin leer |
+| BJ741CY | `BI741CY`, `BO741CV`, `BO741CV` | Registrada con una patente incorrecta |
+| RE483UK | `URE483UK`, `URE483UK` | Sin leer |
+
+**Causa.** Se revisó la plaza 1 con `verificar_zonas.py` y con capturas de diagnóstico:
+
+- Con la caja bien ubicada, RE483UK se leyó bien en 10 de 10 capturas.
+- Después se hicieron 4 entradas más corriendo la caja a propósito, y aparecieron caracteres de más a los dos lados: `LRE483UK` a la izquierda y `RE483UK35` a la derecha.
+
+La zona de la plaza 1 es mucho más ancha que la patente. A la derecha incluye la *protoboard*, los cables y los LED, y a la izquierda el fondo oscuro. Cuando la caja queda corrida, esos elementos quedan alineados con la patente y el recorte los toma como caracteres. Es el mismo problema que tuvo la plaza 2 con los cables, que por eso tiene la zona achicada. Se resuelve con la pared detrás de las plazas y ajustando la zona de la plaza 1.
+
+
+### 8. Latencia y objetivo de RNF01
+
+Para la latencia se tomaron las 32 entradas leídas correctamente: las 4 fallidas se deben al entorno de la maqueta y su tiempo no aporta a la medición.
+
+**Una plaza por vez (21 entradas):**
+
+| Tramo | Mediana | Mínimo | Peor caso |
+|---|:---:|:---:|:---:|
+| Detección hasta la publicación (ESP32) | 1,61 s | 1,60 s | 1,64 s |
+| Recepción hasta el registro (Raspberry Pi) | 2,97 s | 2,92 s | 4,04 s |
+| Dentro de ella: capturas, recorte y OCR | 1,97 s | 1,92 s | 3,04 s |
+| **Total** (sin el tránsito por la red) | **4,58 s** | **4,52 s** | **5,67 s** |
+
+Con dos capturas coincidentes, el total no superó 4,69 s en 19 de las 21 entradas. Las otras dos necesitaron una tercera captura y llegaron a 5,56 s y 5,67 s.
+
+**Con la otra plaza leyéndose (11 entradas):** el aviso espera a que termine la lectura en curso, porque hay una sola cámara. El total fue de 7,52 s de mediana y 7,55 s como máximo.
+
+**Objetivo:** a partir de estos valores se fija **6 s** desde que el sensor detecta el vehículo hasta que se registra la patente, y **2 s** para el LED. Los 6 s cubren el peor caso medido, 5,67 s, con margen para el tránsito por la red, y se cumplen en todas las entradas de una plaza por vez. Con dos vehículos simultáneos, el segundo se registra en menos de 8 s. Se declara como consecuencia de tener una sola cámara, la misma limitación de escalabilidad registrada el 23/10.
+
+### 9. Hora real de ingreso
+
+Como el aviso informa cuánto tiempo pasó desde la detección, la Raspberry Pi calcula con él la hora de llegada del vehículo: la hora del registro menos ese tiempo y lo que tardó la propia Raspberry Pi. Antes, el ingreso quedaba con la hora del registro.
+
+La diferencia importa sobre todo cuando el ESP32 estuvo desconectado. Al reconectarse, envía el último estado de cada plaza que cambió, con el tiempo transcurrido desde la detección, y el ingreso queda con la hora real en lugar de la de la reconexión.
+
+En los mensajes retenidos que el suscriptor recibe al conectarse, el tiempo se descarta: se calculó cuando el ESP32 los publicó, quizás mucho antes, y no sirve para fechar la detección. En ese caso, el ingreso queda con la hora del procesamiento. Pasa, por ejemplo, después de reiniciar el suscriptor.
+
+### 10. Cambio de vehículo durante una desconexión
+
+Revisando qué pasa al reconectarse el ESP32 apareció un caso que el sistema no detectaba. Si la plaza estaba ocupada por un vehículo A y, con el ESP32 desconectado, A salió y entró B, al reconectarse el ESP32 envía solo `ocupada`. Como la Raspberry Pi ya tenía la plaza ocupada, lo ignoraba como aviso repetido: la estadía de A seguía abierta y B nunca se registraba.
+
+Ahora, si llega un `ocupada` para una plaza que ya figura ocupada pero la detección es posterior al ingreso registrado, el suscriptor lee la patente:
+
+- **Otra patente:** cierra la estadía anterior y abre la nueva.
+- **La misma patente**, por ejemplo porque el ESP32 se reinició y volvió a confirmar la plaza: no cambia nada.
+- **No se puede leer:** conserva la estadía anterior, porque no hay forma de saber si es otro vehículo.
+
+**Prueba en la maqueta:**
+
+| Prueba | Pasos | Resultado |
+|---|---|---|
+| Otro vehículo | XSO059 en la plaza 1; se desenchufó el ESP32, se reemplazó la caja por BJ741CY y se volvió a enchufar | Al reconectarse, el suscriptor leyó BJ741CY, cerró la estadía de XSO059 y abrió la de BJ741CY. El tótem encontró BJ741CY en la plaza 1 y ya no encontró XSO059. |
+| Mismo vehículo | Con BJ741CY en la plaza 1, se desenchufó y se volvió a enchufar el ESP32 sin tocar la caja | Leyó la misma patente y no cambió nada. |
+
+En estas pruebas el ESP32 se quedó sin alimentación, así que el ingreso de BJ741CY quedó con la hora en que el ESP32 volvió a medir y no con la del cambio de caja.
+
+**Reinicio de la Raspberry Pi.** Al volver a encender la Raspberry Pi, el estado retenido en el *broker* es el último que ya se había registrado en la base, por lo que el suscriptor lo ignora como repetido y no genera eventos falsos. Los cambios ocurridos mientras la Raspberry Pi estaba apagada los guarda el ESP32 y los envía al reconectarse.
+
+### 11. Consumo del circuito del ESP32
+
+Se midió con un tester el consumo de los sensores y los LED, para actualizar la estimación del Plan:
+
+- **HC-SR04:** corriente en serie con su alimentación desde el pin VIN, reemplazando por el tester el cable entre el riel y el VCC del sensor.
+- **LED bicolor:** tensión sobre la resistencia de 220 Ω, y corriente calculada como I = V / 220 Ω, sin abrir el circuito.
+
+| Componente | Plaza 1 | Plaza 2 | Estimado en el Plan |
+|---|:---:|:---:|:---:|
+| HC-SR04, plaza libre | 3,24 mA | 3,26 mA | 15 mA |
+| HC-SR04, plaza ocupada | 3,2 mA | 3,2 mA | 15 mA |
+| LED en rojo (ocupada) | 1,169 V → 5,3 mA | 1,174 V → 5,3 mA | 20 mA |
+| LED en verde (libre) | 1,051 V → 4,8 mA | 1,046 V → 4,8 mA | 20 mA |
+
+Con las dos plazas ocupadas y los LED en rojo, el pin VIN entregó **5,15 V**. Los dos sensores y los dos LED suman unos 17 mA en el peor caso, frente a los 70 mA estimados en el Plan.
+
+Lo que no se midió se toma de las especificaciones:
+
+| Componente | Valor | Por qué no se midió |
+|---|---|---|
+| RTC | 0,2 mA como máximo, según su hoja de datos | Consume menos de lo que el tester permite medir con precisión. |
+| Raspberry Pi 3 B+ | 500 mA típicos sin periféricos; el fabricante recomienda una fuente de 2,5 A | Se alimenta por USB y no hay instrumento para medir sobre ese cable. |
+| ESP32 | 240 mA en los picos de transmisión WiFi, según su hoja de datos | Ídem. |
+| Cámara | Sin dato del fabricante; se toma el límite de un puerto USB 2.0, 500 mA | Ídem. |
+
+**Conclusión:** el circuito del ESP32 queda alrededor de 260 mA, por debajo de los 500 mA de un puerto USB, y la Raspberry Pi queda dentro de los 2,5 A recomendados con su cargador de 3 A. La alimentación por separado, con un cargador para cada placa, alcanza para la maqueta y deja margen para sumar plazas: cada plaza agrega unos 8,5 mA al circuito del ESP32 (3,26 mA del sensor y 5,3 mA del LED en rojo).
+
+### Próximos pasos
+
+1. Armado de la maqueta final: plazas, pared detrás de ellas y fijación de la cámara, con la nueva calibración de las zonas.
+2. Corrida de precisión con la maqueta final.
+3. Red propia de la Raspberry Pi y prueba de integración completa sin internet.
