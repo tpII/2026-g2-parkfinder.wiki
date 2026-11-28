@@ -1222,3 +1222,246 @@ Lo que no se midió se toma de las especificaciones:
 1. Armado de la maqueta final: plazas, pared detrás de ellas y fijación de la cámara, con la nueva calibración de las zonas.
 2. Corrida de precisión con la maqueta final.
 3. Red propia de la Raspberry Pi y prueba de integración completa sin internet.
+
+## 27/11/2026
+
+### Maqueta final, banco de capturas, verificación por forma y corridas de precisión y latencia
+
+Esta entrada reúne el trabajo del 25/11 al 27/11, orientado a cumplir lo que pidió la devolución del informe de avance de noviembre para la entrega final:
+
+- repetir las corridas de precisión y de latencia en la maqueta final, con las zonas recalibradas y versionadas, separando los errores silenciosos;
+- diagnosticar el error de BJ741CY y probar patentes con un 6;
+- medir el caso de dos plazas a la vez como valor, no como cota;
+- red propia, broker protegido y prueba sin internet.
+
+### 1. Plan de pruebas y herramientas
+
+Se armó un plan de pruebas para cerrar el proyecto y las herramientas para ejecutarlo:
+
+- **Patentes nuevas.** Se imprimieron 8 patentes más, del mismo tamaño que las 4 anteriores (recuadro de 64 × 21 mm, tipografía FE-Schrift): AJ606JC, JU160OC, CY696VJ, OD806UY, JUC606, OVY360, ICJ068 y GUO660. Todas tienen un 6, para comprobar que la corrección de G por 0 no lo afecta, y letras que el OCR confundió antes: J, U, O, C, V e Y. La hoja se genera con `banco_pruebas/generar_patentes.py`.
+- **Banco de capturas** (`capturar_banco.py`): toma 10 capturas de una escena fija y guarda la imagen, el recorte de cada plaza, la lectura y medidas de brillo y contraste. `correr_escenas.py` recorre la planilla de escenas y pide acomodar las cajas antes de cada una.
+- **Planillas** (`banco_pruebas/planillas/`): 27 escenas del banco, con las cajas centradas, corridas 1 cm a cada lado y plazas vacías, y la secuencia de las corridas A1, A2, B y C.
+- **Resumen por corrida:** `resumen_corrida.py --corrida` compara cada entrada con la patente esperada en su plaza, así sirve también cuando entran dos autos a la vez.
+
+### 2. Maqueta final y calibración
+
+- **Cámara:** centrada entre las dos plazas, a la altura de las patentes. Se acercó un poco respecto del prototipo: la patente mide unos 320 px de ancho, unos 5 px por milímetro.
+- **Zonas** (`config/plazas.json`): las dos plazas miden lo mismo, 520 × 220 px. La patente queda con unos 100 px de margen a cada lado, unos 2 cm en la maqueta, para que el auto pueda quedar corrido. La imagen de verificación quedó guardada junto a la configuración.
+- **Soporte definitivo de la cámara:** después de las corridas A1, A2 y la primera B se colocó el soporte definitivo, con la cámara centrada entre las paredes de la maqueta. Se recalibraron las zonas: las dos plazas miden 490 × 220 px, sin superponerse, y la patente queda con unos 90 px de margen a cada lado. La corrida B repetida se hizo con esta calibración.
+- **RTC:** se comprobó que conserva la hora con la Raspberry Pi apagada. Al arrancar sin red, la hora del sistema salió del RTC y coincidió al segundo con la de la PC.
+
+### 3. Banco de capturas en la maqueta final
+
+28 escenas, 10 capturas cada una. Resultan 520 recortes con patente y 40 plazas vacías. Una escena se repitió porque las cajas se habían colocado invertidas; sus lecturas se contaron con la patente que realmente estaba en cada plaza.
+
+| | Resultado |
+|---|---|
+| Plazas vacías | 40 de 40 sin lectura, sin falsos positivos |
+| Patentes de octubre y noviembre (BJ741CY, RE483UK, MPT236, XSO059) | 179 de 180 lecturas correctas |
+| Patentes nuevas | 272 de 340 lecturas correctas |
+
+**Todos los errores fueron silenciosos**, es decir, otra patente válida. Eran de dos tipos:
+
+- **0 leído como 6.** El 0 de FE-Schrift tiene un corte arriba a la derecha que Tesseract toma como la abertura de un 6. Pasa cuando el 0 va justo después de un 6: JU160OC → JU166OC (33 de 40 recortes), OVY360 → OVY366, GUO660 → GUO666 e ICJ068 → ICJ668.
+- **J leída como I.** CY696VJ → CY696VI, sobre todo con la caja corrida. Además hubo un caso de BJ741CY → BS741CY.
+
+**Diagnóstico de BJ741CY:** en la maqueta final, con la cámara más cerca, BJ741CY falló en 1 de 50 lecturas. En la corrida del 07/11 fallaba casi siempre (J → I, O o U). La hipótesis de la J pegada al borde del recorte se probó agrandando el recorte a 200 px de alto y agregando 20 px de borde blanco: el resultado general empeoró del 84 % al 68 % de lecturas correctas, así que se descartó.
+
+### 4. Mitigación: verificación por la forma del carácter
+
+**Antes:** las confusiones 0/6 y J/I-O-U daban otra patente válida, que la validación de formato no detecta y el voto entre capturas no corrige, porque las capturas de una escena fija fallan igual.
+
+**Ahora:** después del OCR, `ocr/verificar_forma.py` separa los caracteres del recorte, con las mismas manchas que ya usa el recorte para ubicar la patente, y revisa por forma los casos ambiguos:
+
+- **0 o 6:** el 6 tiene una barra horizontal a media altura (la parte de arriba de su lazo) y el 0 está hueco en el medio. Se cuentan las columnas centrales con un trazo que empieza a media altura. En el banco, los 550 seis la tienen en al menos la mitad de las columnas y ninguno de los 340 ceros la tiene en ninguna.
+- **I o J:** en FE-Schrift la I es angosta y la J se ensancha por el gancho. La relación ancho/alto va de 0,46 a 0,50 en la I y de 0,59 a 0,64 en la J.
+- **J leída como O o U:** la J no tiene trazo arriba a la izquierda. En esa zona tiene 0 % de tinta en las 290 J del banco; la O tiene al menos 55 % y la U, al menos 67 %.
+
+Si la cantidad de caracteres separados no coincide con la lectura, por ejemplo por dos caracteres pegados, la lectura queda como estaba. Se activa en el servicio con `--verificar-forma`.
+
+**Resultados:**
+
+| | Correctas | Errores silenciosos |
+|---|---|---|
+| Banco del 27/11, sin verificación | 451 de 520 | 67 |
+| Banco del 27/11, con verificación | 517 de 520 | 1 |
+| Diagnóstico de BJ741CY del 07/11, sin verificación | 4 de 12 | 8 |
+| Diagnóstico de BJ741CY del 07/11, con verificación | 12 de 12 | 0 |
+
+Los umbrales se fijaron con el banco del 27/11. Las capturas del 07/11 no se usaron para ajustarlos, y las corridas A y B son datos nuevos.
+
+### 5. Corridas en la maqueta final
+
+Se hicieron con el servicio corriendo con la verificación activada, el ESP32 en la red de la casa y la base de datos vacía. Las lecturas anteriores quedaron respaldadas en la Raspberry Pi. Se guardó el recorte de cada captura (`--guardar-capturas`) para poder revisarlas.
+
+**A1 y A2: un vehículo por vez (RNF01 y RNF02).** Cada patente entra una vez en cada plaza. En A2, dos cajas se retiraron mientras la relectura seguía en curso y se repitieron.
+
+| | A1 | A2 |
+|---|---|---|
+| Entradas | 24 | 26 |
+| Correcta en la primera lectura | 23 | 24 |
+| Correcta tras la relectura | 1 | 0 |
+| Sin leer (relectura interrumpida) | 0 | 2 |
+| Incorrecta (error silencioso) | 0 | 0 |
+| Latencia total: mediana / peor caso | 4,70 / 5,68 s | 4,72 / 5,69 s |
+
+La verificación por forma corrigió lecturas que se habrían registrado mal en 6 entradas: OVY366, CY696VI, JU166OC, ICJ668 y dos veces GUO666.
+
+La latencia se reparte así: detección en el ESP32, 1,6 s, que incluye la confirmación de 1,5 s; Raspberry Pi, 3,1 s, de los cuales el OCR ocupa 2,1 s.
+
+**B: dos plazas a la vez.** Son 11 pares (uno repetido), 22 entradas. **22 de 22 se leyeron bien en la primera lectura, sin errores silenciosos.**
+
+- La primera plaza de cada par tarda lo mismo que en A, unos 3,1 s en la Raspberry Pi.
+- La segunda espera a que termine la primera, porque hay una sola cámara: **5,9 s de mediana en la Raspberry Pi**, con un peor caso de 6,8 s.
+
+### 6. Desconexiones del ESP32 en la corrida B
+
+Durante la corrida B, el ESP32 se desconectó del broker 4 veces, siempre al publicar dos avisos seguidos. No se perdió ningún evento: el ESP32 guardó los avisos y los publicó al reconectarse. Pero esas dos entradas registraron 9,3 s y 6,9 s de detección.
+
+**Causa:**
+
+- El broker registró cada caída como un cierre de la conexión por parte del ESP32. El puerto de origen siguió la numeración en cada reconexión, así que no hubo reinicio por alimentación.
+- El ESP32 usa el ahorro de energía del WiFi por defecto, y el ping desde la Raspberry Pi va de 27 a 119 ms.
+- La biblioteca MQTT esperaba como máximo 1 s el acuse del broker.
+- Con dos publicaciones seguidas, ese tiempo a veces no alcanzó.
+
+**Cambio en el firmware:** se desactivó el ahorro de energía del WiFi (`WiFi.setSleep(false)`) y la espera del acuse pasó a 3 s. Se cargó con el IDE de Arduino 2.3.10, núcleo esp32 3.3.12 y placa *ESP32 Dev Module*.
+
+**Arranque en frío:** con el firmware nuevo, el sistema se apagó y se volvió a encender completo: la Raspberry Pi tomó la hora del RTC, sin bajas de tensión (`throttled=0x0`), y el ESP32 se conectó solo.
+
+### 7. Corrida B repetida
+
+Con el firmware nuevo, el soporte definitivo, las zonas recalibradas y la base vacía, se repitió la corrida B: 10 pares, 20 entradas.
+
+| | Resultado |
+|---|---|
+| Correcta en la primera lectura | 19 |
+| Correcta tras la relectura | 1 (AJ606JC: las dos primeras capturas leyeron AJ606JIC, sin formato válido) |
+| Incorrecta (error silencioso) | 0 |
+| Desconexiones del ESP32 | 0 (4 en la primera B) |
+
+Latencia en los 9 pares en que la segunda plaza esperó a la primera:
+
+| | Mediana | Peor caso |
+|---|---|---|
+| Primera plaza, Raspberry Pi | 3,09 s | 3,11 s |
+| Segunda plaza, Raspberry Pi | 5,74 s | 6,00 s |
+| Segunda plaza, total desde la detección | 7,54 s | 7,81 s |
+
+La detección en el ESP32 tuvo una mediana de 1,60 s. En una entrada llegó a 2,23 s, por encima de los 2 s del objetivo del LED: si una lectura del sensor contradice el cambio, por ejemplo porque la caja se mueve al apoyarla, la confirmación de 1,5 s vuelve a empezar.
+
+
+### 8. Prueba de desconexión del ESP32
+
+Sobre la maqueta final, con el firmware nuevo:
+
+1. Se registraron BJ741CY en la plaza 1 y RE483UK en la plaza 2.
+2. Se desenchufó el ESP32: el broker publicó la última voluntad, el servicio registró la desconexión y el tótem mostró el aviso de sensores desconectados.
+3. Con el ESP32 apagado se retiró la caja de la plaza 1 y se reemplazó RE483UK por MPT236 en la plaza 2.
+4. Al enchufarlo, el ESP32 midió las plazas antes de encender los LED, se reconectó y publicó el estado de cada una.
+
+| | Resultado |
+|---|---|
+| Tótem | Aviso de desconexión mientras el ESP32 estuvo apagado; desapareció al reconectarse |
+| Plaza 1 | Se cerró la estadía de BJ741CY |
+| Plaza 2 | Se leyó la patente, se detectó el cambio de vehículo, se cerró RE483UK y se abrió MPT236 |
+| Hora de ingreso de MPT236 | La de la nueva medición del ESP32, no la de llegada (limitación conocida con el ESP32 sin alimentación) |
+
+
+### 9. Broker con usuario y permisos (preparado, sin aplicar)
+
+Se preparó la configuración de Mosquitto en `despliegue/mosquitto/`:
+
+- sin acceso anónimo;
+- con usuario y contraseña;
+- con permisos por tópico: el ESP32 solo publica en `parkfinder/plaza/+` y `parkfinder/esp32/estado`, y el servicio de la Raspberry Pi solo lee `parkfinder/#`.
+
+El servicio toma las credenciales de `config/mqtt.env`, y el ESP32, de `credenciales.h`; ninguno de los dos archivos se versiona. Se aplica junto con la red propia de la Raspberry Pi, al final de las pruebas.
+
+### 10. Pendientes
+
+- Red propia de la Raspberry Pi como punto de acceso, broker con usuario y permisos, y corrida C sin internet.
+- Antes de pasar a la red propia: revisar por qué, al encenderse, el ESP32 a veces se vuelve a conectar al broker unos 20 s después de la primera conexión (pasó en un arranque en frío y en la prueba de desconexión). Se propone publicar el motivo del último reinicio para diagnosticarlo.
+- Video del flujo completo (3 minutos como máximo), fotos de la maqueta y capturas del tótem.
+
+## 28/11/2026
+
+### Arranque del ESP32, broker protegido, red propia y prueba de integración sin internet
+
+### 1. Reinicios del ESP32 al encenderse
+
+En las pruebas del 27/11, al encenderse, el ESP32 a veces se volvía a conectar al broker unos 20 s después de la primera conexión, y en algunos arranques quedaba trabado: los LED se apagaban y no respondía hasta desenchufarlo. Para diagnosticarlo se agregó al firmware un mensaje de arranque en el tópico `parkfinder/esp32/arranque`. En cada conexión publica:
+
+- el motivo del último reinicio (`esp_reset_reason()`: encendido, *brownout*, *software*, *watchdog*, etc.);
+- los milisegundos que lleva encendido;
+- el último error de la biblioteca MQTT al perder la conexión anterior.
+
+**Primer hallazgo: reinicio al transmitir.** El mensaje mostró un reinicio por software a los 8,7 s de encender, justo después de la primera conexión. El reinicio coincide con el pico de corriente de la radio WiFi al transmitir, y se mitigó transmitiendo con potencia reducida (8,5 dBm en lugar de 19,5 dBm), suficiente para la distancia de la maqueta. Primero se aplicó al conectarse. Como el arranque en frío seguía fallando, se aplicó desde el inicio del WiFi, porque al encender todo junto el ESP32 busca la red más de un minuto, hasta que la Raspberry Pi la levanta.
+
+**Causa de fondo: el ECHO de la plaza 1 en el GPIO 12.** Con el monitor serie conectado durante un arranque en frío, el ESP32 se reinició por *watchdog* mientras buscaba la red, y después no volvió a arrancar: 155 intentos seguidos con errores de lectura de la memoria flash (`csum err`) y el modo de arranque `boot:0x33` en lugar del normal `0x13`. El GPIO 12 es un pin de arranque del ESP32: al reiniciarse, su nivel elige la tensión de la memoria flash, y en alto la fija en 1,8 V, con la que no puede leer su programa. El ECHO del HC-SR04 de la plaza 1 estaba en ese pin. Si el ESP32 se reinicia con el ECHO en alto, queda reintentando el arranque hasta que se corta la alimentación. Por eso los cuelgues parecían aleatorios.
+
+**Cambio:** el ECHO de la plaza 1 pasó al GPIO 35, un pin solo de entrada que no interviene en el arranque, igual que el GPIO 34 de la plaza 2. El divisor de tensión quedó igual. Con este cambio, cualquier reinicio vuelve a arrancar solo.
+
+**Verificación:** tres arranques en frío seguidos de todo el sistema, encendiendo la Raspberry Pi y el ESP32 a la vez. En los tres:
+
+- el ESP32 confirmó las plazas y encendió los LED en menos de 2 s;
+- buscó la red entre 43 y 49 s, hasta que la Raspberry Pi la levantó, y se conectó solo;
+- no hubo reinicios ni arranques fallidos;
+- una caja colocada después se registró y se encontró en el tótem.
+
+**Requerimientos:** RF02, RF05 y RNF03.
+
+### 2. Broker con usuario y permisos
+
+Se aplicó la configuración de Mosquitto preparada el 27/11 con `despliegue/red_propia.sh broker`:
+
+- sin acceso anónimo: un cliente sin usuario recibe `not authorised`;
+- usuario `esp32`, que solo publica en `parkfinder/plaza/+`, `parkfinder/esp32/estado` y `parkfinder/esp32/arranque`;
+- usuario `parkfinder-pi`, que solo lee `parkfinder/#`.
+
+El servicio de la Raspberry Pi toma su clave de `config/mqtt.env`, y el ESP32 de `credenciales.h`. Las claves se ingresan en la Raspberry Pi y no se versionan.
+
+### 3. Red propia de la Raspberry Pi
+
+Con `despliegue/red_propia.sh ap`, la Raspberry Pi pasó a generar la red WiFi `ParkFinder`:
+
+- banda de 2,4 GHz, canal 6, WPA2;
+- la Raspberry Pi queda en 10.42.0.1 y reparte direcciones;
+- el tótem se abre en `http://10.42.0.1`;
+- la red se levanta sola al encender.
+
+El ESP32 quedó configurado solo con la red `ParkFinder`. Con una segunda red definida, podría quedar conectado a la red de la casa, donde ya no está la Raspberry Pi.
+
+**Tránsito por la red propia:** con el ESP32 conectado por USB a la PC, se tomó del monitor serie el tiempo en que el broker confirma cada aviso (ida y vuelta). En 21 avisos dio una mediana de 60 ms y un máximo de 89 ms, menos de 0,05 s en un sentido.
+
+**Requerimientos:** RF06, RNF01 y RNF03.
+
+### 4. Corrida C: integración completa sin internet
+
+Con la red propia, el broker protegido y sin internet, se ingresaron las 12 patentes de a una, alternando las plazas. Después de cada registro se buscó la patente en el tótem, un celular conectado a la red `ParkFinder`.
+
+| | Resultado |
+|---|---|
+| Patentes registradas correctamente | 12 de 12 |
+| Encontradas en el tótem, en la plaza correcta | 12 de 12 |
+| Errores silenciosos | 0 |
+| Latencia total (sin el tránsito por la red) | 4,62 s de mediana, 5,70 s como máximo |
+
+Cuatro cajas se colocaron a propósito corridas hacia los bordes de su plaza o hacia el centro de la maqueta (BJ741CY, ICJ068, RE483UK y OD806UY), y se leyeron sin problemas. Una patente escrita con un error en el tótem (XSP059) dio el mensaje de patente no encontrada, como corresponde.
+
+**Requerimientos:** RF01 a RF06.
+
+### 5. Desconexión del ESP32 con la red propia
+
+Con la plaza 1 ocupada, se desenchufó el ESP32:
+
+- el tótem mostró el aviso de sensores desconectados;
+- se retiró la caja con el ESP32 apagado;
+- al enchufarlo, el aviso desapareció y la plaza 1 pasó a libre.
+
+**Requerimiento:** RNF03.
+
+### 6. Pendientes
+
+- Video del flujo completo (3 minutos como máximo), fotos de la maqueta final y capturas del tótem.
+- Medición del consumo de la Raspberry Pi con el OCR en marcha.
